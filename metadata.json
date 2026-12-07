@@ -1,0 +1,6 @@
+{
+  "name": "داشبورد رصد بازار و قیمت باراماندی",
+  "description": "پلتفرم تحقیقات بازار، رصد قیمت جهانی باراماندی و پایش رقبای منتخب آبزی‌پروری",
+  "requestFramePermissions": [],
+  "majorCapabilities": ["MAJOR_CAPABILITY_SERVER_SIDE_GEMINI_API"]
+}

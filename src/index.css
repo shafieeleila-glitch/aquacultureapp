@@ -1,0 +1,98 @@
+@import "tailwindcss";
+@custom-variant dark (&:where(.dark, .dark *));
+
+:root {
+  --bg: #f6f8fa;
+  --sf: #ffffff;
+  --sf2: #f1f4f8;
+  --tx: #0f172a;
+  --mu: #64748b;
+  --bd: #e2e8f0;
+  --hd: #0f172a;
+  --ac: #0d7a7e;
+  --acs: #ebf7f7;
+  --am: #d97706;
+  --ok: #15803d;
+  --wn: #b45309;
+  --rf: #6d28d9;
+}
+
+.dark {
+  --bg: #0a0f16;
+  --sf: #111822;
+  --sf2: #16202c;
+  --tx: #f1f5f9;
+  --mu: #94a3b8;
+  --bd: #1f2b3b;
+  --hd: #080d13;
+  --ac: #2dd4bf;
+  --acs: #122d33;
+  --am: #f59e0b;
+  --ok: #4ade80;
+  --wn: #fbbf24;
+  --rf: #a78bfa;
+  color-scheme: dark;
+}
+
+@theme {
+  --font-sans: 'Vazirmatn', Tahoma, 'Segoe UI', sans-serif;
+}
+
+@layer base {
+  html {
+    font-family: 'Vazirmatn', Tahoma, 'Segoe UI', sans-serif;
+    background-color: var(--bg);
+    color: var(--tx);
+  }
+
+  body {
+    margin: 0;
+    background-color: var(--bg);
+    color: var(--tx);
+    line-height: 1.6;
+    font-size: 14px;
+    -webkit-font-smoothing: antialiased;
+    -moz-osx-font-smoothing: grayscale;
+  }
+
+  .font-mono-nums {
+    font-family: 'JetBrains Mono', 'Vazirmatn', ui-monospace, SFMono-Regular, Menlo, Monaco, Consolas, monospace;
+    font-variant-numeric: tabular-nums;
+  }
+
+  /* Subtle enterprise scrollbars */
+  *::-webkit-scrollbar {
+    width: 6px;
+    height: 6px;
+  }
+  *::-webkit-scrollbar-track {
+    background: transparent;
+  }
+  *::-webkit-scrollbar-thumb {
+    background: var(--bd);
+    border-radius: 9999px;
+  }
+  *::-webkit-scrollbar-thumb:hover {
+    background: var(--mu);
+  }
+}
+
+@media print {
+  header,
+  aside,
+  .no-print {
+    display: none !important;
+  }
+
+  body {
+    background: #ffffff !important;
+    color: #0f172a !important;
+  }
+
+  main {
+    width: 100% !important;
+    max-width: 100% !important;
+  }
+}
+
+
