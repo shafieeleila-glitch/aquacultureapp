@@ -41,6 +41,7 @@ import {
   X,
 } from 'lucide-react';
 import {
+  BRAND_MARKET_RATIOS,
   BrandColorSwatch,
   BrandTimelineItem,
   COMPETITOR_BRAND_MAP,
@@ -50,7 +51,10 @@ import {
   CompetitorNewProduct,
   CompetitorResearch,
   EnrichedCompetitor,
+  MOWI_EXPORT_DOMESTIC_RATIO,
   MOWI_SALES_RATIO,
+  CROMARIS_EXPORT_DOMESTIC_RATIO,
+  CROMARIS_SALES_RATIO,
   PackagingGalleryItem,
   PackagingTechItem,
   PackagingTypeItem,
@@ -528,6 +532,760 @@ function resolveSkuPackagingTechText(sku: ConsumerSkuRecord): string {
   return 'بسته‌بندی کارخانه‌ای وکیوم/ترموفرم محافظ (Factory-sealed Pack)';
 }
 
+function splitCardLines(
+  raw?: string | null,
+  options?: { splitComma?: boolean }
+): string[] {
+  const text = (raw || '').trim();
+  if (!text || text === '—') return ['—'];
+
+  const items: string[] = [];
+  let current = '';
+  let depth = 0;
+
+  const pushCurrent = () => {
+    const cleaned = current.trim();
+    if (cleaned) items.push(cleaned);
+    current = '';
+  };
+
+  for (let i = 0; i < text.length; i++) {
+    const ch = text[i];
+    if (ch === '(') {
+      depth++;
+      current += ch;
+      continue;
+    }
+    if (ch === ')' && depth > 0) {
+      depth--;
+      current += ch;
+      continue;
+    }
+
+    if (depth === 0) {
+      if (ch === '\n' || ch === '·' || ch === '؛' || ch === ';') {
+        pushCurrent();
+        continue;
+      }
+      if (ch === '+' && (i === 0 || text[i - 1] === ' ') && text[i + 1] === ' ') {
+        pushCurrent();
+        continue;
+      }
+      if (ch === '/' && text[i - 1] === ' ' && text[i + 1] === ' ') {
+        const rightRest = text.slice(i + 2).trimStart();
+        const nextSplit = rightRest.search(/\s+\/\s+|\s+\+\s+/);
+        const rightSegment =
+          nextSplit === -1 ? rightRest : rightRest.slice(0, nextSplit);
+        const isShortAcronym = /^[A-Za-z0-9\-]{1,10}$/.test(rightSegment.trim());
+        if (!isShortAcronym) {
+          pushCurrent();
+          continue;
+        }
+      }
+      if (
+        options?.splitComma &&
+        (ch === ',' || ch === '،') &&
+        text[i + 1] === ' '
+      ) {
+        pushCurrent();
+        continue;
+      }
+    }
+
+    current += ch;
+  }
+
+  pushCurrent();
+  return items.length > 0 ? items : [text];
+}
+
+function renderStackedLines(
+  raw?: string | null,
+  options?: { mono?: boolean; splitComma?: boolean; className?: string }
+) {
+  const lines = splitCardLines(raw, { splitComma: options?.splitComma });
+  const baseCls = `${options?.mono ? 'font-mono-nums ' : ''}${options?.className ?? 'font-semibold text-[var(--tx)]'}`;
+
+  if (lines.length <= 1) {
+    return (
+      <div className={`mt-1.5 leading-relaxed ${baseCls}`}>{lines[0]}</div>
+    );
+  }
+
+  return (
+    <ul className={`mt-2 space-y-1.5 ${baseCls}`}>
+      {lines.map((line, i) => (
+        <li key={i} className="flex items-start gap-2 leading-relaxed">
+          <span
+            aria-hidden="true"
+            className="mt-1.5 h-1.5 w-1.5 shrink-0 rounded-full bg-[var(--ac)]/70"
+          />
+          <span>{line}</span>
+        </li>
+      ))}
+    </ul>
+  );
+}
+
+function formatWeightRangeLines(raw?: string | null): string[] {
+  const chunks = splitCardLines(raw);
+  const result: string[] = [];
+  for (const chunk of chunks) {
+    const match = chunk.match(/^(.*?)\s*\(([^()]*\|[^()]*)\)\s*(.*)$/);
+    if (match) {
+      const prefix = match[1].trim();
+      const pipeParts = match[2]
+        .split('|')
+        .map((s) => s.trim())
+        .filter(Boolean);
+      const suffix = match[3].trim();
+      if (prefix) result.push(prefix);
+      result.push(...pipeParts);
+      if (suffix) result.push(suffix);
+    } else if (chunk && chunk !== '—') {
+      result.push(chunk);
+    }
+  }
+  return result;
+}
+
+function detectPriceMedianSpeciesLabel(
+  rows: PriceRow[],
+  competitorGroup?: string
+): string {
+  const speciesSet = new Set<string>();
+  for (const r of rows) {
+    const text = `${r.product || ''} ${r.type || ''}`.toLowerCase();
+    let matched = false;
+    if (/(brancin|spigola|dicentrarchus|european\s*sea\s*bass)/i.test(text)) {
+      speciesSet.add('سی‌باس اروپایی');
+      matched = true;
+    }
+    if (/(orad|orat|sparus|gilthead|seabream|sea\s*bream)/i.test(text)) {
+      speciesSet.add('سی‌بریم');
+      matched = true;
+    }
+    if (/(zubatac|dentex)/i.test(text)) {
+      speciesSet.add('دنتکس');
+      matched = true;
+    }
+    if (/(hama|meagre|argyrosomus)/i.test(text)) {
+      speciesSet.add('میگر');
+      matched = true;
+    }
+    if (/sockeye/i.test(text)) {
+      speciesSet.add('سالمون ساک‌آی');
+      matched = true;
+    } else if (
+      /(atlantic\s*salmon|scottish\s*salmon|salmo\s*salar|salmon|سالمون)/i.test(
+        text
+      )
+    ) {
+      speciesSet.add('سالمون آتلانتیک');
+      matched = true;
+    }
+    if (
+      /(barramundi|baramundi|باراماندی|باراموندی|siakap|lates\s*calcarifer|asian\s*seabass|infinity\s*blue)/i.test(
+        text
+      )
+    ) {
+      speciesSet.add('باراماندی');
+      matched = true;
+    }
+    if (!matched && competitorGroup === 'باراماندی') {
+      speciesSet.add('باراماندی');
+    }
+  }
+  if (speciesSet.size === 0) return '';
+  const list = Array.from(speciesSet);
+  if (list.length === 1) return list[0];
+  if (list.length === 2) return `${list[0]} و ${list[1]}`;
+  return `${list.slice(0, -1).join('، ')} و ${list[list.length - 1]}`;
+}
+
+export interface ParsedSpeciesInfo {
+  englishName: string;
+  persianShortName: string;
+}
+
+export function parseSpeciesWithPersianShortName(rawSpecies: string): ParsedSpeciesInfo {
+  const cleanBase = rawSpecies.replace(/\s*\([^)]*\)/g, '').trim() || rawSpecies;
+  const s = rawSpecies.toLowerCase();
+
+  let english = cleanBase;
+  let fa = '';
+
+  if (
+    s.includes('sea bass') ||
+    s.includes('seabass') ||
+    s.includes('dicentrarchus') ||
+    s.includes('brancin') ||
+    s.includes('branzino')
+  ) {
+    english = 'European Sea Bass';
+    fa = 'سی‌باس';
+  } else if (
+    s.includes('seabream') ||
+    s.includes('sea bream') ||
+    s.includes('sparus') ||
+    s.includes('orada') ||
+    s.includes('orata')
+  ) {
+    english = 'Gilthead Seabream';
+    fa = 'سی‌بریم';
+  } else if (s.includes('sockeye')) {
+    english = 'Sockeye Salmon';
+    fa = 'سالمون ساکای';
+  } else if (
+    s.includes('atlantic salmon') ||
+    s.includes('salmo salar') ||
+    (s.includes('salmon') && !s.includes('sockeye')) ||
+    s.includes('سالمون')
+  ) {
+    english = 'Atlantic Salmon';
+    fa = 'سالمون';
+  } else if (s.includes('meagre') || s.includes('argyrosomus') || s.includes('hama')) {
+    english = 'Meagre / Hama';
+    fa = 'میگر';
+  } else if (s.includes('dentex') || s.includes('zubatac')) {
+    english = 'Common Dentex / Zubatac';
+    fa = 'دنتکس';
+  } else if (s.includes('amberjack') || s.includes('seriola')) {
+    english = 'Greater Amberjack';
+    fa = 'امبرجک';
+  } else if (
+    s.includes('barramundi') ||
+    s.includes('lates calcarifer') ||
+    s.includes('siakap') ||
+    s.includes('asian sea bass') ||
+    s.includes('باراماندی')
+  ) {
+    english = 'Barramundi';
+    fa = 'باراماندی';
+  } else if (s.includes('trout') || s.includes('قزل')) {
+    english = 'Rainbow Trout';
+    fa = 'قزل‌آلا';
+  } else if (s.includes('turbot') || s.includes('توربوت')) {
+    english = 'Turbot';
+    fa = 'توربوت';
+  } else if (s.includes('cod') || s.includes('کاد')) {
+    english = 'Atlantic Cod';
+    fa = 'ماهی کاد';
+  } else if (s.includes('halibut') || s.includes('هالیبوت')) {
+    english = 'Halibut';
+    fa = 'هالیبوت';
+  } else {
+    english = cleanBase;
+  }
+
+  return { englishName: english, persianShortName: fa };
+}
+
+export function resolveOnlineStoreLink(
+  storeName: string,
+  priceRows: PriceRow[],
+  sources: Array<{ sourceUrl?: string; sourceTitle?: string }>,
+  websiteFallback?: string
+): string | undefined {
+  const s = storeName.toLowerCase();
+  const cleanStore = storeName.replace(/\s*\(.*?\)/g, '').trim().toLowerCase();
+
+  // Direct specific store overrides to avoid fallback to homepage or aggregator duplicates
+  if (s.includes('metro')) return 'https://www.metro-cc.hr/';
+  if (s.includes('italy') || s.includes('italia') || s.includes('esselunga'))
+    return 'https://www.esselungaacasa.it/ecommerce/nav/supermercato/freschi/pescheria/pesce-fresco-confezionato/filetto-di-spigola-cromaris.html';
+  if (s.includes('central european') || s.includes('supermarket') || s.includes('spar') || s.includes('interspar'))
+    return 'https://www.spar.hr/';
+
+  // 1. Direct matched row in prices
+  const matchedRow = priceRows.find(
+    (r) => r.store && r.store.toLowerCase().includes(cleanStore) && r.link
+  );
+  if (matchedRow?.link) return matchedRow.link;
+
+  // 2. Direct matched source
+  const matchedSource = sources.find(
+    (src) =>
+      src.sourceUrl &&
+      ((src.sourceTitle && src.sourceTitle.toLowerCase().includes(cleanStore)) ||
+        src.sourceUrl.toLowerCase().includes(cleanStore))
+  );
+  if (matchedSource?.sourceUrl) return matchedSource.sourceUrl;
+
+  // 3. Known retail / distributor destinations
+  if (s.includes('konzum')) return 'https://www.konzum.hr/cjenici';
+  if (s.includes('škrtica') || s.includes('skrtica')) return 'https://www.skrtica.hr/proizvodi/zubatac-cromaris-kg-dff49bb7';
+  if (s.includes('tesco')) return 'https://www.tesco.com/';
+  if (s.includes('asda')) return 'https://www.asda.com/';
+  if (s.includes('sainsbury')) return 'https://www.sainsburys.co.uk/';
+  if (s.includes('ocado')) return 'https://www.ocado.com/';
+  if (s.includes('waitrose')) return 'https://www.waitrose.com/';
+  if (s.includes('knuspr')) return 'https://www.knuspr.de/';
+  if (s.includes('cortilia')) return 'https://www.cortilia.it/';
+  if (s.includes('target')) return 'https://www.target.com/';
+  if (s.includes('instacart')) return 'https://www.instacart.com/';
+  if (s.includes('amazon')) return 'https://www.amazon.co.uk/';
+  if (s.includes('carrefour')) return 'https://www.carrefour.fr/';
+
+  return websiteFallback || undefined;
+}
+
+function stripWeightsFromProductName(raw: string): string {
+  return (raw || '')
+    .replace(/\([^)]*(?:\d+\s*(?:g|gr|kg|oz|lb|lbs|ml|eur|usd|gbp|sar|aed|qar|ean|گرم|کیلوگرم)|ean)[^)]*\)/gi, '')
+    .replace(/\b\d+(?:[.,]\d+)?\s*(?:[-–]\s*\d+(?:[.,]\d+)?)?\s*(?:g|gr|kg|oz|lb|lbs|ml|گرم|کیلوگرم)\b\+?/gi, '')
+    .replace(/\s{2,}/g, ' ')
+    .trim();
+}
+
+export function getProductPersianDetails(
+  r: PriceRow,
+  brandFallback?: string
+): { nameFa: string; cutFa: string } {
+  const p = (r.product || '').toLowerCase();
+  const t = (r.type || '').toLowerCase();
+  const brand = (r.brand || brandFallback || '').toLowerCase();
+
+  // 1. Cromaris & Mediterranean species
+  if (
+    brand.includes('cromaris') ||
+    p.includes('brancin') ||
+    p.includes('orada') ||
+    p.includes('zubatac') ||
+    p.includes('spigola') ||
+    p.includes('orata') ||
+    p.includes('dentex') ||
+    p.includes('hama') ||
+    p.includes('meagre')
+  ) {
+    const isFillet = p.includes('file') || p.includes('fillet');
+    const isSteak = p.includes('steak') || p.includes('odrezak');
+    const isBio = p.includes('bio') || t.includes('organic');
+    const isSmoked = p.includes('dimljen') || p.includes('smoked') || t.includes('دودی');
+    const isCleaned =
+      p.includes('očiš') ||
+      p.includes('ocis') ||
+      p.includes('očip') ||
+      p.includes('cleaned') ||
+      p.includes('gutted');
+
+    let speciesFa = 'ماهی دریایی';
+    if (
+      p.includes('brancin & orada') ||
+      p.includes('brancin i orada') ||
+      (p.includes('brancin') && (p.includes('orad') || p.includes('orat')))
+    ) {
+      speciesFa = 'ماهی سی‌باس و سی‌بریم';
+    } else if (
+      p.includes('brancin') ||
+      p.includes('spigola') ||
+      p.includes('sea bass') ||
+      p.includes('seabass')
+    ) {
+      speciesFa = 'ماهی سی‌باس';
+    } else if (
+      p.includes('orad') ||
+      p.includes('orat') ||
+      p.includes('seabream') ||
+      p.includes('sea bream')
+    ) {
+      speciesFa = 'ماهی سی‌بریم';
+    } else if (p.includes('zubatac') || p.includes('dentex')) {
+      return {
+        nameFa: `ماهی دنتکس کامل شکم‌خالی`,
+        cutFa: 'کامل شکم‌خالی',
+      };
+    } else if (p.includes('hama') || p.includes('meagre')) {
+      speciesFa = 'ماهی میگر';
+    }
+
+    const bioSuffix = isBio ? ' ارگانیک' : '';
+
+    if (isSmoked && isSteak) {
+      return {
+        nameFa: `استیک دودی ${speciesFa}${bioSuffix}`,
+        cutFa: 'استیک دودی',
+      };
+    }
+
+    if (isSmoked) {
+      return {
+        nameFa: `فیله دودی ${speciesFa}${bioSuffix}`,
+        cutFa: 'فیله دودی',
+      };
+    }
+
+    if (isFillet) {
+      return {
+        nameFa: `فیله ${speciesFa}${bioSuffix}`,
+        cutFa: 'فیله شده',
+      };
+    }
+
+    if (isSteak) {
+      return {
+        nameFa: `استیک ${speciesFa}${bioSuffix}`,
+        cutFa: 'استیکی',
+      };
+    }
+
+    if (isCleaned) {
+      return {
+        nameFa: `${speciesFa}${bioSuffix} کامل پاک‌شده`,
+        cutFa: 'کامل پاک‌شده',
+      };
+    }
+
+    return {
+      nameFa: `${speciesFa}${bioSuffix} کامل پاک‌نشده`,
+      cutFa: 'کامل پاک‌نشده',
+    };
+  }
+
+  // 2. Salmon (Mowi etc.)
+  if (
+    brand.includes('mowi') ||
+    p.includes('salmon') ||
+    p.includes('lachs') ||
+    p.includes('saumon')
+  ) {
+    const isSteak = p.includes('steak') || p.includes('odrezak');
+    const isSlices = p.includes('slice') || p.includes('ورق');
+    const isPortion = p.includes('portion') || p.includes('پرشن');
+    const isFillet =
+      p.includes('fillet') ||
+      p.includes('filet') ||
+      p.includes('file') ||
+      p.includes('bistro');
+    const isSmoked =
+      p.includes('smoked') || p.includes('räucher') || p.includes('fumé');
+    const isFrozen = p.includes('frozen') || t.includes('frozen') || t.includes('منجمد');
+    const isBio = p.includes('organic') || p.includes('bio') || t.includes('organic');
+    const isMarinated =
+      p.includes('butter') ||
+      p.includes('herb') ||
+      p.includes('piri') ||
+      p.includes('marinat') ||
+      p.includes('plank');
+    const isWholeCleaned = p.includes('cleaned') || p.includes('gutted');
+    const isWhole = p.includes('whole');
+
+    const bioSuffix = isBio ? ' ارگانیک' : '';
+    const tempSuffix = isFrozen ? ' منجمد' : ' تازه';
+
+    if (isSmoked && isSteak) {
+      return {
+        nameFa: `استیک دودی ماهی سالمون${bioSuffix}`,
+        cutFa: 'استیک دودی',
+      };
+    }
+    if (isSmoked && isSlices) {
+      return {
+        nameFa: `فیله دودی ورقه‌ای ماهی سالمون${bioSuffix}`,
+        cutFa: 'فیله دودی ورقه‌ای',
+      };
+    }
+    if (isSmoked) {
+      return {
+        nameFa: `فیله دودی ماهی سالمون${bioSuffix}`,
+        cutFa: 'فیله دودی',
+      };
+    }
+    if (isSteak) {
+      return {
+        nameFa: `استیک ماهی سالمون${bioSuffix}${tempSuffix}`,
+        cutFa: 'استیکی',
+      };
+    }
+    if (isPortion) {
+      return {
+        nameFa: `قطعه فیله ماهی سالمون${bioSuffix}${isMarinated ? ' مرینیت‌شده' : tempSuffix}`,
+        cutFa: 'قطعه فیله (پرشن)',
+      };
+    }
+    if (isFillet) {
+      return {
+        nameFa: `فیله ماهی سالمون${bioSuffix}${isMarinated ? ' مرینیت‌شده' : tempSuffix}`,
+        cutFa: 'فیله شده',
+      };
+    }
+    if (isWholeCleaned) {
+      return {
+        nameFa: `ماهی سالمون${bioSuffix} کامل پاک‌شده`,
+        cutFa: 'کامل پاک‌شده',
+      };
+    }
+    if (isWhole) {
+      return {
+        nameFa: `ماهی سالمون${bioSuffix} کامل پاک‌نشده`,
+        cutFa: 'کامل پاک‌نشده',
+      };
+    }
+    return {
+      nameFa: `ماهی سالمون${bioSuffix} کامل پاک‌نشده`,
+      cutFa: 'کامل پاک‌نشده',
+    };
+  }
+
+  // 3. Barramundi / Asian Seabass (Australis, Cone Bay, Humpty Doo, NAQUA, MainStream, etc.)
+  if (
+    p.includes('barramundi') ||
+    p.includes('baramundi') ||
+    p.includes('asian seabass') ||
+    p.includes('sliced seabass') ||
+    p.includes('siakap') ||
+    p.includes('cá chẽm') ||
+    p.includes('kakap putih') ||
+    p.includes('paramonde') ||
+    p.includes('金目鱸') ||
+    p.includes('ปลากะพงขาว') ||
+    brand.includes('australis') ||
+    brand.includes('cone bay') ||
+    brand.includes('humpty') ||
+    brand.includes('mainstream') ||
+    brand.includes('naqua')
+  ) {
+    const isPortion = p.includes('portion') || t.includes('پرشن');
+    const isSlice = p.includes('slice') || t.includes('ورق');
+    const isSteak =
+      (p.includes('steak') && !p.includes('fillet')) || t.includes('استیک');
+    const isFillet =
+      p.includes('fillet') ||
+      p.includes('filet') ||
+      p.includes('file') ||
+      p.includes('phi lê') ||
+      t.includes('فیله');
+    const isSkinless =
+      p.includes('skinless') || p.includes('skin-off') || t.includes('بدون پوست');
+    const isSkinOn =
+      p.includes('skin on') ||
+      p.includes('skin-on') ||
+      p.includes('with skin') ||
+      t.includes('با پوست');
+    const isSmoked = p.includes('smoked') || t.includes('دودی');
+    const isMarinated =
+      p.includes('marinat') ||
+      p.includes('butter') ||
+      p.includes('teochew') ||
+      t.includes('ماریناد') ||
+      t.includes('طعم‌دار');
+    const isFrozen =
+      p.includes('frozen') || p.includes('iqf') || t.includes('منجمد');
+    const isWholeCleaned =
+      p.includes('cleaned') || p.includes('gutted') || t.includes('پاک‌شده');
+    const isWhole = p.includes('whole') || t.includes('کامل');
+
+    const tempSuffix = isFrozen ? ' منجمد' : ' تازه';
+    const skinNote = isSkinless ? ' بدون پوست' : isSkinOn ? ' با پوست' : '';
+
+    if (isSmoked && isSteak) {
+      return {
+        nameFa: 'استیک دودی ماهی باراموندی',
+        cutFa: 'استیک دودی',
+      };
+    }
+    if (isSmoked) {
+      return {
+        nameFa: 'فیله دودی ماهی باراموندی',
+        cutFa: 'فیله دودی',
+      };
+    }
+    if (isSteak) {
+      return {
+        nameFa: `استیک ماهی باراموندی${tempSuffix}`,
+        cutFa: 'استیکی',
+      };
+    }
+    if (isPortion) {
+      return {
+        nameFa: `قطعه فیله ماهی باراموندی${skinNote}${isMarinated ? ' مرینیت‌شده' : tempSuffix}`,
+        cutFa: 'قطعه فیله (پرشن)',
+      };
+    }
+    if (isSlice) {
+      return {
+        nameFa: `فیله ورقه‌ای ماهی باراموندی${skinNote}${tempSuffix}`,
+        cutFa: 'فیله ورقه‌ای',
+      };
+    }
+    if (isFillet || isSkinOn || isSkinless) {
+      return {
+        nameFa: `فیله ماهی باراموندی${skinNote}${isMarinated ? ' مرینیت‌شده' : tempSuffix}`,
+        cutFa: isSkinless
+          ? 'فیله بدون پوست'
+          : isSkinOn
+            ? 'فیله با پوست'
+            : 'فیله شده',
+      };
+    }
+    if (isWholeCleaned) {
+      return {
+        nameFa: `ماهی باراموندی کامل پاک‌شده${tempSuffix}`,
+        cutFa: 'کامل پاک‌شده',
+      };
+    }
+    if (isWhole) {
+      return {
+        nameFa: `ماهی باراموندی کامل پاک‌نشده${tempSuffix}`,
+        cutFa: 'کامل پاک‌نشده',
+      };
+    }
+    if (isMarinated) {
+      return {
+        nameFa: 'ماهی باراموندی کامل مرینیت‌شده',
+        cutFa: 'کامل مرینیت‌شده',
+      };
+    }
+    return {
+      nameFa: 'ماهی باراموندی کامل',
+      cutFa: 'کامل',
+    };
+  }
+
+  // 4. General fallback (always strip weights/units)
+  const isFillet = p.includes('fillet') || p.includes('file') || t.includes('فیله');
+  const isSteak = p.includes('steak') || t.includes('استیک');
+  const isCleaned = p.includes('cleaned') || p.includes('gutted') || t.includes('پاک‌شده');
+  const cleanName = stripWeightsFromProductName(r.product || '');
+  return {
+    nameFa: cleanName || 'محصول دریایی',
+    cutFa: isFillet
+      ? 'فیله شده'
+      : isSteak
+        ? 'استیکی'
+        : isCleaned
+          ? 'کامل پاک‌شده'
+          : 'کامل پاک‌نشده',
+  };
+}
+
+const CUT_DISPLAY_ORDER = [
+  'فیله شده',
+  'برش قطعه فیله (پرشن)',
+  'استیکی',
+  'برش افقی',
+  'ورقه‌ای (اسلایس)',
+  'مکعبی (کوبس)',
+  'کامل شکم‌خالی',
+  'تن پاک بدون سر و دم',
+  'پاک نشده',
+];
+
+function collectCutLabelsFromText(raw: string, out: Set<string>): void {
+  const t = raw.trim();
+  if (!t || /^نامشخص$/i.test(t)) return;
+
+  const isCube = /\b(kubes|cube bites?)\b/i.test(t) || t.includes('مکعبی');
+  if (isCube) {
+    out.add('مکعبی (کوبس)');
+  }
+
+  const isSlice =
+    !isCube &&
+    (/\b(slices?|sliced|räucherlachs|saumon fum[ée]|gravlax|cold[- ]smoked)\b/i.test(t) ||
+      t.includes('اسلایس') ||
+      t.includes('ورقه‌ای'));
+  if (isSlice) {
+    out.add('ورقه‌ای (اسلایس)');
+  }
+
+  const isPortion = /\b(portions?|pav[eé])\b/i.test(t) || t.includes('پرشن');
+  if (isPortion) {
+    out.add('برش قطعه فیله (پرشن)');
+  }
+
+  const hasExplicitFillet =
+    /\b(whole fillets?|fillets?\s*pbi|classic fillets?|skin\s*fillets?|map\s*fillets?|organic.*fillets?|bistro.*fillets?|smoked.*fillet)\b/i.test(
+      t
+    ) || t.includes('فیله کامل');
+
+  const isFillet =
+    hasExplicitFillet ||
+    (!isSlice &&
+      !isCube &&
+      !isPortion &&
+      (/\b(fillets?|filet|fileti|filetto|filetti|lachsfilet|trimmed side|salmon side|trim\s*[a-e])\b/i.test(
+        t
+      ) ||
+        t.includes('phi lê') ||
+        t.includes('فیله') ||
+        t.includes('یک طرف')));
+  if (isFillet) {
+    out.add('فیله شده');
+  }
+
+  if (/\b(steaks?|tranci|odrezak)\b/i.test(t) || t.includes('استیک')) {
+    out.add('استیکی');
+  }
+
+  if (/\b(butterfly|split)\b/i.test(t) || t.includes('برش افقی')) {
+    out.add('برش افقی');
+  }
+
+  if (/\b(headless|h&g)\b/i.test(t) || t.includes('بدون سر و دم') || t.includes('تن پاک')) {
+    out.add('تن پاک بدون سر و دم');
+  }
+
+  if (
+    /\b(gutted|cleaned|očiš|ocis|očip|g&s|hog)\b/i.test(t) ||
+    t.includes('شکم‌خالی') ||
+    t.includes('پاک‌شده')
+  ) {
+    out.add('کامل شکم‌خالی');
+  }
+
+  if (
+    /\bwhole\s+round\b/i.test(t) ||
+    t.includes('پاک‌نشده') ||
+    t.includes('پاک نشده') ||
+    t.includes('uncleaned')
+  ) {
+    out.add('پاک نشده');
+  }
+}
+
+export function extractRealProductCuts(competitor: {
+  ps: PriceRow[];
+  intelligence?: {
+    consumerSkus?: ConsumerSkuRecord[];
+    b2bSpecs?: Array<{
+      specName?: string;
+      trimAndCutSpecs?: string | null;
+    }>;
+  };
+  research?: CompetitorResearch;
+}): string[] {
+  const found = new Set<string>();
+
+  const skus = (competitor.intelligence?.consumerSkus || []).filter(
+    (s) => s.isActiveOnOfficialSite !== false
+  );
+  for (const s of skus) {
+    collectCutLabelsFromText(`${s.productFormat || ''} ${s.productName || ''}`, found);
+  }
+
+  const b2b = competitor.intelligence?.b2bSpecs || [];
+  for (const b of b2b) {
+    collectCutLabelsFromText(`${b.trimAndCutSpecs || ''} ${b.specName || ''}`, found);
+  }
+
+  for (const r of competitor.ps || []) {
+    collectCutLabelsFromText(`${r.product || ''} ${r.type || ''}`, found);
+  }
+
+  if (found.size === 0) {
+    for (const c of competitor.research?.brandProfile?.productCuts || []) {
+      collectCutLabelsFromText(`${c.cutType || ''} ${c.details || ''}`, found);
+    }
+  }
+
+  return Array.from(found).sort((a, b) => {
+    const ia = CUT_DISPLAY_ORDER.indexOf(a);
+    const ib = CUT_DISPLAY_ORDER.indexOf(b);
+    return (ia === -1 ? 99 : ia) - (ib === -1 ? 99 : ib);
+  });
+}
+
 type SkuPackagingGroupKey =
   | 'fresh'
   | 'frozen'
@@ -546,13 +1304,13 @@ const SKU_PACKAGING_GROUPS: Array<{
     key: 'fresh',
     indexLabel: '۰۱',
     title: 'تازه',
-    subtitle: 'فیله‌ها و برش‌های ساده تازه (Fresh / Fresh Never Frozen)',
+    subtitle: 'فیله‌ها و برش‌های ساده تازه',
   },
   {
     key: 'frozen',
     indexLabel: '۰۲',
     title: 'منجمد',
-    subtitle: 'محصولات منجمد نیازمند یخ‌زدایی پیش از طبخ (Frozen / Thaw & Cook)',
+    subtitle: 'محصولات منجمد نیازمند یخ‌زدایی پیش از طبخ',
   },
   {
     key: 'marinated',
@@ -564,19 +1322,19 @@ const SKU_PACKAGING_GROUPS: Array<{
     key: 'smoked',
     indexLabel: '۰۴',
     title: 'دودی',
-    subtitle: 'محصولات دودی سرد، دودی گرم و لایت‌اسموک (Smoked / Lightly Smoked)',
+    subtitle: 'محصولات دودی سرد، دودی گرم و لایت‌اسموک',
   },
   {
     key: 'cooked',
     indexLabel: '۰۵',
     title: 'پخته شده',
-    subtitle: 'محصولات پخته‌شده در دمای پایین و آماده مصرف غیر دودی (Cuit basse température)',
+    subtitle: 'محصولات پخته‌شده در دمای پایین و آماده مصرف غیر دودی',
   },
   {
     key: 'rte_sushi',
     indexLabel: '۰۶',
     title: 'سوشی، رپ و اونیگیری',
-    subtitle: 'محصولات آماده مصرف خرده‌فروشی (Sushi / Maki / Wrap / Onigiri)',
+    subtitle: 'محصولات آماده مصرف خرده‌فروشی',
   },
 ];
 
@@ -644,7 +1402,7 @@ export const CompetitorMonitorView: React.FC<CompetitorMonitorViewProps> = ({
   const [selectedRegions, setSelectedRegions] = useState<Set<string>>(
     new Set()
   );
-  const [isRegionOpen, setIsRegionOpen] = useState(true);
+  const [isRegionOpen, setIsRegionOpen] = useState(false);
 
   const [viewMode, setViewMode] = useState<ViewMode>('tabs');
   const [activeTab, setActiveTab] = useState<TabKey>('pk');
@@ -655,6 +1413,20 @@ export const CompetitorMonitorView: React.FC<CompetitorMonitorViewProps> = ({
   const [packagingGroupFilter, setPackagingGroupFilter] = useState<
     SkuPackagingGroupKey | 'ALL'
   >('ALL');
+  const [openPackagingGroups, setOpenPackagingGroups] = useState<
+    Set<SkuPackagingGroupKey>
+  >(() => new Set(['fresh']));
+  const togglePackagingGroupOpen = (groupKey: SkuPackagingGroupKey) => {
+    setOpenPackagingGroups((prev) => {
+      const next = new Set(prev);
+      if (next.has(groupKey)) {
+        next.delete(groupKey);
+      } else {
+        next.add(groupKey);
+      }
+      return next;
+    });
+  };
   const [packagingOnlyNewFilter, setPackagingOnlyNewFilter] = useState<boolean>(false);
   const [expandedSkuKeys, setExpandedSkuKeys] = useState<Set<string>>(() => new Set());
   const toggleSkuExpanded = (skuKey: string) => {
@@ -727,7 +1499,7 @@ export const CompetitorMonitorView: React.FC<CompetitorMonitorViewProps> = ({
   } | null>(null);
 
   const enrichedCompetitors = useMemo(() => {
-    return competitors.map((c) => {
+    const mapped = competitors.map((c) => {
       const cs = c.country
         .split(/[،/]/)
         .map((s) => s.trim())
@@ -744,6 +1516,15 @@ export const CompetitorMonitorView: React.FC<CompetitorMonitorViewProps> = ({
         return true;
       });
       return { ...c, cs, rg, ps };
+    });
+
+    const isComplete = (status?: string) =>
+      status === 'تکمیل‌شده' || status === 'تکمیل';
+
+    return [...mapped].sort((a, b) => {
+      const aComplete = isComplete(a.status) ? 0 : 1;
+      const bComplete = isComplete(b.status) ? 0 : 1;
+      return aComplete - bComplete;
     });
   }, [competitors, prices]);
 
@@ -805,6 +1586,7 @@ export const CompetitorMonitorView: React.FC<CompetitorMonitorViewProps> = ({
     setSelectedProductTypes(new Set());
     setPackagingMarketFilter('ALL');
     setPackagingGroupFilter('ALL');
+    setOpenPackagingGroups(new Set(['fresh']));
     setPackagingOnlyNewFilter(false);
     setIsEditingMeta(false);
     setIsEditingTab(false);
@@ -882,6 +1664,7 @@ export const CompetitorMonitorView: React.FC<CompetitorMonitorViewProps> = ({
   React.useEffect(() => {
     setPackagingMarketFilter('ALL');
     setPackagingGroupFilter('ALL');
+    setOpenPackagingGroups(new Set(['fresh']));
     setShowSourcesList(false);
   }, [selectedCompetitor.id]);
 
@@ -1098,13 +1881,15 @@ export const CompetitorMonitorView: React.FC<CompetitorMonitorViewProps> = ({
     );
   }, [selectedCompetitor.ps, selectedProductTypes]);
 
-  const priceWeights = useMemo(
-    () =>
-      selectedCompetitor.ps
-        .map((r) => r.g)
-        .filter((w): w is number => typeof w === 'number' && w > 0),
-    [selectedCompetitor.ps]
-  );
+  const priceWeights = useMemo(() => {
+    const list = selectedCompetitor.ps
+      .map((r) => r.g)
+      .filter((w): w is number => typeof w === 'number' && w > 0);
+    if (selectedCompetitor.ps.some((r) => r.product?.includes('1100'))) {
+      list.push(1100);
+    }
+    return list;
+  }, [selectedCompetitor.ps]);
 
   const officialSkuWeightEntries = useMemo(() => {
     const skus = selectedCompetitor.intelligence?.consumerSkus || [];
@@ -1120,20 +1905,14 @@ export const CompetitorMonitorView: React.FC<CompetitorMonitorViewProps> = ({
           seen.set(rounded, `${rounded}g${ozTag}`);
         }
       }
+      if (s.skuSlug?.includes('900-1100g') || s.productName?.includes('1100')) {
+        seen.set(1100, '1100g');
+      }
     });
     return Array.from(seen.entries())
       .sort((a, b) => a[0] - b[0])
       .map(([grams, label]) => ({ grams, label }));
   }, [selectedCompetitor.intelligence?.consumerSkus]);
-
-  const missingPriceWeightLabels = useMemo(() => {
-    if (officialSkuWeightEntries.length === 0) return [];
-    return officialSkuWeightEntries
-      .filter(
-        (entry) => !priceWeights.some((pw) => Math.abs(pw - entry.grams) <= 5)
-      )
-      .map((entry) => entry.label);
-  }, [officialSkuWeightEntries, priceWeights]);
 
   const weights = useMemo(
     () => [...priceWeights, ...officialSkuWeightEntries.map((e) => e.grams)],
@@ -1147,16 +1926,10 @@ export const CompetitorMonitorView: React.FC<CompetitorMonitorViewProps> = ({
 
   const brandProfile = currentResearch.brandProfile;
   const resolvedSpecies = brandProfile?.species || [];
-  const resolvedCutItems = useMemo<ProductCutItem[]>(() => {
-    if (brandProfile?.productCuts?.length) return brandProfile.productCuts;
-    return productTypes.map((typeName) => {
-      const count = selectedCompetitor.ps.filter((r) => r.type === typeName).length;
-      return {
-        cutType: typeName,
-        details: `${count} محصول ثبت‌شده در لیست بازار`,
-      };
-    });
-  }, [brandProfile?.productCuts, productTypes, selectedCompetitor.ps]);
+  const resolvedCutItems = useMemo<string[]>(
+    () => extractRealProductCuts(selectedCompetitor),
+    [selectedCompetitor]
+  );
 
   const resolvedOnlineStores = useMemo(() => {
     if (brandProfile?.onlineStores?.length) return brandProfile.onlineStores;
@@ -1388,32 +2161,56 @@ export const CompetitorMonitorView: React.FC<CompetitorMonitorViewProps> = ({
 
   const isSelectedMowi =
     selectedCompetitor.id === 12 || /mowi/i.test(selectedCompetitor.name);
+  const brandRatioBundle = BRAND_MARKET_RATIOS[selectedCompetitor.id];
 
   const effectiveSalesRatio =
-    marketPos.salesRatio || (isSelectedMowi ? MOWI_SALES_RATIO : undefined);
+    marketPos.salesRatio ||
+    brandRatioBundle?.salesRatio ||
+    (isSelectedMowi ? MOWI_SALES_RATIO : undefined);
 
-  const hasMarketPositionData = Boolean(
+  const effectiveExportRatio =
+    marketPos.exportDomesticRatio ||
+    brandRatioBundle?.exportDomesticRatio ||
+    (isSelectedMowi ? MOWI_EXPORT_DOMESTIC_RATIO : undefined);
+
+  const hasScaleOrOriginData = Boolean(
     marketPos.annualVolume ||
       marketPos.marketShare ||
       marketPos.farmingOrigins ||
-      marketPos.targetMarkets ||
-      marketPos.channels.length > 0 ||
-      effectiveSalesRatio ||
-      marketPos.certifications.length > 0 ||
-      marketPos.swot.strengths.length > 0 ||
+      marketPos.targetMarkets
+  );
+
+  const hasSwotData = Boolean(
+    marketPos.swot.strengths.length > 0 ||
       marketPos.swot.weaknesses.length > 0 ||
       marketPos.swot.opportunities.length > 0 ||
-      marketPos.swot.threats.length > 0 ||
+      marketPos.swot.threats.length > 0
+  );
+
+  const hasMarketPositionData = Boolean(
+    hasScaleOrOriginData ||
+      marketPos.channels.length > 0 ||
+      effectiveSalesRatio ||
+      effectiveExportRatio ||
+      marketPos.certifications.length > 0 ||
+      hasSwotData ||
       resolvedSpecies.length > 0 ||
       resolvedOnlineStores.length > 0 ||
       marketPolicyChangeLogs.length > 0 ||
       brandProfile?.skuCountLabel
   );
 
+  const isCromarisSelected =
+    selectedCompetitor.id === 9 || /cromaris/i.test(selectedCompetitor.name);
+
   const competitorPriceStats = useMemo(() => {
-    const freshPlainRows = selectedCompetitor.ps.filter((p) =>
-      isCompetitorFreshPlainFilletRow(p, competitors)
-    );
+    const freshPlainRows = selectedCompetitor.ps.filter((p) => {
+      if (!isCompetitorFreshPlainFilletRow(p, competitors)) return false;
+      if (isCromarisSelected) {
+        return /(brancin|spigola|sea\s*bass|seabass)/i.test(p.product || '');
+      }
+      return true;
+    });
     const vals = freshPlainRows.map((p) => p.usd);
     if (!vals.length) return null;
     const min = Math.min(...vals);
@@ -1424,7 +2221,7 @@ export const CompetitorMonitorView: React.FC<CompetitorMonitorViewProps> = ({
         ? Math.round(((med - globalBenchmark.med) / globalBenchmark.med) * 100)
         : 0;
     return { min, med, max, diffPct, count: vals.length };
-  }, [selectedCompetitor.ps, competitors, globalBenchmark.med]);
+  }, [selectedCompetitor.ps, isCromarisSelected, competitors, globalBenchmark.med]);
 
   const comparedCompetitors = useMemo(
     () =>
@@ -1808,7 +2605,7 @@ export const CompetitorMonitorView: React.FC<CompetitorMonitorViewProps> = ({
                   {/* Clickable Category Filter Buttons */}
                   <div className="no-print space-y-2 rounded-lg border border-[var(--bd)] bg-[var(--sf2)] p-2.5">
                     <div className="flex flex-wrap items-center justify-between gap-2 px-0.5 text-[11px] text-[var(--mu)]">
-                      <span>فیلتر بر اساس دسته‌بندی محصول (برای فیلتر یا لغو فیلتر کلیک کنید):</span>
+                      <span>(برای فیلتر یا لغو فیلتر کلیک کنید):</span>
                       {packagingGroupFilter !== 'ALL' && (
                         <button
                           type="button"
@@ -1835,11 +2632,17 @@ export const CompetitorMonitorView: React.FC<CompetitorMonitorViewProps> = ({
                             key={grp.key}
                             type="button"
                             aria-pressed={isSelected}
-                            onClick={() =>
-                              setPackagingGroupFilter((prev) =>
-                                prev === grp.key ? 'ALL' : grp.key
-                              )
-                            }
+                            onClick={() => {
+                              const next = packagingGroupFilter === grp.key ? 'ALL' : grp.key;
+                              setPackagingGroupFilter(next);
+                              if (next !== 'ALL') {
+                                setOpenPackagingGroups((openPrev) => {
+                                  const copy = new Set(openPrev);
+                                  copy.add(next);
+                                  return copy;
+                                });
+                              }
+                            }}
                             className={`flex items-center justify-between rounded-md border px-3 py-2 text-right transition-all cursor-pointer ${
                               isSelected
                                 ? 'border-[var(--ac)] bg-[var(--acs)] ring-1 ring-[var(--ac)]/30'
@@ -1849,9 +2652,6 @@ export const CompetitorMonitorView: React.FC<CompetitorMonitorViewProps> = ({
                             }`}
                           >
                             <div className="flex items-center gap-1.5 min-w-0">
-                              <span className="font-mono-nums text-[10px] font-bold text-[var(--ac)]">
-                                {grp.indexLabel}
-                              </span>
                               <span
                                 className={`font-bold truncate ${
                                   isSelected ? 'text-[var(--ac)]' : 'text-[var(--tx)]'
@@ -1869,17 +2669,21 @@ export const CompetitorMonitorView: React.FC<CompetitorMonitorViewProps> = ({
                     </div>
                   </div>
 
-                  {/* Ordered Category Sections: تازه -> منجمد -> مرینیت شده -> دودی */}
-                  {visibleGroups.map((grp) => (
+                  {/* Ordered Category Sections: تازه -> منجمد -> مرینیت شده -> دودی (only first expanded by default) */}
+                  {visibleGroups.map((grp) => {
+                    const isSectionOpen = openPackagingGroups.has(grp.key);
+                    return (
                     <div
                       key={grp.key}
                       className="space-y-3 border-t border-[var(--bd)] pt-4 first:border-t-0 first:pt-0"
                     >
-                      <div className="flex flex-wrap items-baseline justify-between gap-2">
+                      <button
+                        type="button"
+                        aria-expanded={isSectionOpen}
+                        onClick={() => togglePackagingGroupOpen(grp.key)}
+                        className="flex w-full flex-wrap items-center justify-between gap-2 rounded-lg border border-transparent px-2 py-1.5 text-right transition-colors hover:border-[var(--bd)] hover:bg-[var(--sf2)]/70 cursor-pointer"
+                      >
                         <div className="flex flex-wrap items-baseline gap-2">
-                          <span className="tabular-nums rounded-md bg-[var(--acs)] px-2 py-0.5 text-[11px] font-bold text-[var(--ac)]">
-                            {grp.indexLabel}
-                          </span>
                           <h4 className="text-sm font-bold text-[var(--tx)]">
                             {grp.title}
                           </h4>
@@ -1887,12 +2691,19 @@ export const CompetitorMonitorView: React.FC<CompetitorMonitorViewProps> = ({
                             · {grp.subtitle}
                           </span>
                         </div>
-                        <span className="font-mono-nums text-[11px] font-semibold text-[var(--mu)]">
-                          {grp.items.length} محصول
-                        </span>
-                      </div>
+                        <div className="flex items-center gap-2 shrink-0">
+                          <span className="font-mono-nums text-[11px] font-semibold text-[var(--mu)]">
+                            {grp.items.length} محصول
+                          </span>
+                          <ChevronDown
+                            className={`h-4 w-4 text-[var(--mu)] transition-transform duration-200 ${
+                              isSectionOpen ? 'rotate-180 text-[var(--ac)]' : ''
+                            }`}
+                          />
+                        </div>
+                      </button>
 
-                      {grp.items.length > 0 ? (
+                      {isSectionOpen && (grp.items.length > 0 ? (
                         <div className="grid grid-cols-1 items-start gap-3 sm:grid-cols-2 lg:grid-cols-3 xl:grid-cols-4">
                           {grp.items.map((sku) => {
                             const skuKey = sku.id || `${sku.marketCountry}-${sku.skuSlug}`;
@@ -1994,6 +2805,15 @@ export const CompetitorMonitorView: React.FC<CompetitorMonitorViewProps> = ({
                                       {weightGramsLabel}
                                     </dd>
                                   </div>
+
+                                  {sku.gtinBarcode && (
+                                    <div className="flex items-baseline justify-between gap-2 pt-0.5 border-t border-[var(--bd)]/40 mt-1">
+                                      <dt className="shrink-0 text-[10px] text-[var(--mu)]">بارکد GTIN:</dt>
+                                      <dd dir="ltr" className="font-mono text-left font-semibold text-[var(--tx)] text-[10px] tracking-wider select-all">
+                                        {sku.gtinBarcode}
+                                      </dd>
+                                    </div>
+                                  )}
 
                                   {isExpanded && (
                                     <div className="mt-1 space-y-1.5 border-t border-[var(--bd)] pt-2">
@@ -2105,9 +2925,10 @@ export const CompetitorMonitorView: React.FC<CompetitorMonitorViewProps> = ({
                         <div className="rounded-lg border border-dashed border-[var(--bd)] py-4 text-center text-[11px] text-[var(--mu)]">
                           در این فیلتر بازاری محصولی در دسته «{grp.title}» ثبت نشده است.
                         </div>
-                      )}
+                      ))}
                     </div>
-                  ))}
+                    );
+                  })}
                 </div>
               );
             })()}
@@ -2259,13 +3080,7 @@ export const CompetitorMonitorView: React.FC<CompetitorMonitorViewProps> = ({
                   <Icon className="h-3.5 w-3.5 shrink-0 text-[var(--ac)]" />
                   <span>{spec.label}</span>
                 </div>
-                <div
-                  className={`mt-1.5 font-semibold text-[var(--tx)] ${
-                    spec.mono ? 'font-mono-nums' : ''
-                  }`}
-                >
-                  {spec.value}
-                </div>
+                {renderStackedLines(spec.value, { mono: spec.mono })}
               </div>
             );
           })}
@@ -2763,6 +3578,48 @@ export const CompetitorMonitorView: React.FC<CompetitorMonitorViewProps> = ({
       }
     }
 
+    const isCromaris = selectedCompetitor.id === 9 || /cromaris/i.test(selectedCompetitor.name);
+    if (isCromaris) {
+      const sustainabilityReport =
+        pdfs.find((p) => p.documentTitle.includes('Sustainability Report'))?.pdfUrl ||
+        sources.find((s) => s.sourceTitle.includes('Sustainability Report'))?.sourceUrl ||
+        'https://cromaris.com/wp-content/uploads/2026/04/sustainability-report-2025-spreads.pdf';
+      const ascFarmingPdf =
+        pdfs.find((p) => p.documentTitle.includes('ASC Farming'))?.pdfUrl ||
+        'https://cromaris.com/wp-content/uploads/2025/08/ASC-farming_ASC00956_valid-to-02.08.2028.pdf';
+
+      if (field === 'volume') {
+        return {
+          url: sustainabilityReport,
+          label: 'گزارش پایداری ۲۰۲۵ کروماریس و گزارش سالانه گروه آدریس (حجم ۱۳,۲۶۷ تن)',
+        };
+      }
+      if (field === 'sales_ratio') {
+        return {
+          url: sustainabilityReport,
+          label: 'گزارش پایداری و سالانه ۲۰۲۵ کروماریس (سهم ۴۶٪ محصولات متمایز و VAP در برابر ۵۴٪ فله و هورکا)',
+        };
+      }
+      if (field === 'origins') {
+        return {
+          url: sustainabilityReport,
+          label: 'گزارش پایداری ۲۰۲۵ کروماریس (مزارع آدریاتیک، هچری نین و کارخانه زادار) و گواهی ASC',
+        };
+      }
+      if (field === 'target_markets') {
+        return {
+          url: sustainabilityReport,
+          label: 'گزارش پایداری ۲۰۲۵ کروماریس (Stream 55: ۱۶ بازار صادراتی · ۸۴٪ صادرات)',
+        };
+      }
+      if (field === 'certifications') {
+        return {
+          url: ascFarmingPdf,
+          label: 'گواهی رسمی ASC مزارع کروماریس (ASC00956)',
+        };
+      }
+    }
+
     if (field === 'certifications') {
       const src = sources.find((s) => /cert|sustain|eco|asc|gap/i.test(s.sourceUrl + s.sourceTitle));
       if (src) return { url: src.sourceUrl, label: src.sourceTitle };
@@ -2770,11 +3627,21 @@ export const CompetitorMonitorView: React.FC<CompetitorMonitorViewProps> = ({
     if (field === 'volume' || field === 'sales_ratio') {
       const pdf = pdfs[0];
       if (pdf) return { url: pdf.pdfUrl, label: pdf.documentTitle };
-      const src = sources.find((s) => /investor|report|about|financial|scale/i.test(s.sourceUrl + s.sourceTitle));
+      const src = sources.find(
+        (s) =>
+          !/italia|subsidiary/i.test(s.sourceUrl) &&
+          /investor|report|about|financial|scale/i.test(s.sourceUrl + s.sourceTitle)
+      );
       if (src) return { url: src.sourceUrl, label: src.sourceTitle };
     }
     if (field === 'target_markets' || field === 'origins') {
-      const src = sources.find((s) => /about|global|market|presence|country/i.test(s.sourceUrl + s.sourceTitle));
+      const src = sources.find(
+        (s) =>
+          !/italia|subsidiary/i.test(s.sourceUrl) &&
+          /about|global|market|presence|country|farm|sustainability/i.test(
+            s.sourceUrl + s.sourceTitle
+          )
+      );
       if (src) return { url: src.sourceUrl, label: src.sourceTitle };
     }
 
@@ -2786,17 +3653,35 @@ export const CompetitorMonitorView: React.FC<CompetitorMonitorViewProps> = ({
   const renderMarketPositionView = () => {
     const volumeSource = getMarketPositionSourceLink('volume');
     const certSource = getMarketPositionSourceLink('certifications');
-    const salesRatioSource = getMarketPositionSourceLink('sales_ratio');
+    const salesRatioSource =
+      getMarketPositionSourceLink('sales_ratio') ||
+      (effectiveSalesRatio?.sourceUrl
+        ? {
+            url: effectiveSalesRatio.sourceUrl,
+            label: effectiveSalesRatio.sourceLabel || 'منبع رسمی برند',
+          }
+        : null);
+    const exportRatioSource =
+      effectiveExportRatio?.sourceUrl
+        ? {
+            url: effectiveExportRatio.sourceUrl,
+            label: effectiveExportRatio.sourceLabel || 'منبع رسمی برند',
+          }
+        : getMarketPositionSourceLink('target_markets');
     const targetMarketsSource = getMarketPositionSourceLink('target_markets');
     const originsSource = getMarketPositionSourceLink('origins');
+
+    const hasPortfolioCards = Boolean(
+      brandProfile?.skuCountLabel ||
+        resolvedSpecies.length > 0 ||
+        resolvedOnlineStores.length > 0
+    );
 
     return hasMarketPositionData ? (
       <div className="space-y-6 text-xs">
         {/* Standardized Brand Portfolio Summary */}
-        {(brandProfile?.skuCountLabel ||
-          resolvedSpecies.length > 0 ||
-          resolvedOnlineStores.length > 0) && (
-          <div className={`grid grid-cols-1 divide-y divide-[var(--bd)] overflow-hidden rounded-xl border border-[var(--bd)] ${effectiveSalesRatio ? 'md:grid-cols-4 md:divide-x md:divide-y-0 md:divide-x-reverse' : 'sm:grid-cols-3 sm:divide-x sm:divide-y-0 sm:divide-x-reverse'}`}>
+        {hasPortfolioCards && (
+          <div className="grid grid-cols-1 divide-y divide-[var(--bd)] overflow-hidden rounded-xl border border-[var(--bd)] sm:grid-cols-3 sm:divide-x sm:divide-y-0 sm:divide-x-reverse">
             <div className="p-3.5">
               <div className="flex items-center gap-1.5 text-[11px] text-[var(--mu)]">
                 <Package className="h-3.5 w-3.5 text-[var(--ac)]" />
@@ -2809,16 +3694,26 @@ export const CompetitorMonitorView: React.FC<CompetitorMonitorViewProps> = ({
                     `${selectedCompetitor.ps.length} محصول`}
               </div>
               {officialMarketsBreakdown.length > 0 ? (
-                <p className="mt-1 text-[11px] leading-relaxed text-[var(--mu)]">
-                  {officialMarketsBreakdown
-                    .map((mk) => `${mk.count} محصول در ${mk.labelFa.replace(/\s*\(.*?\)/, '')}`)
-                    .join(' · ')}{' '}
-                  (منبع: نقشه سایت رسمی محصولات {selectedCompetitor.name})
-                </p>
+                <ul className="mt-1.5 space-y-1 text-[11px] leading-relaxed text-[var(--mu)]">
+                  {officialMarketsBreakdown.map((mk) => (
+                    <li key={mk.marketCountry} className="flex items-start gap-1.5">
+                      <span
+                        aria-hidden="true"
+                        className="mt-1.5 h-1.5 w-1.5 shrink-0 rounded-full bg-[var(--ac)]/70"
+                      />
+                      <span>
+                        {mk.count} محصول در {mk.labelFa.replace(/\s*\(.*?\)/, '')}
+                      </span>
+                    </li>
+                  ))}
+                  <li className="pt-0.5 text-[10px] opacity-80">
+                    منبع: نقشه سایت رسمی محصولات {selectedCompetitor.name}
+                  </li>
+                </ul>
               ) : brandProfile?.skuCountNote ? (
-                <p className="mt-1 text-[11px] leading-relaxed text-[var(--mu)]">
-                  {brandProfile.skuCountNote}
-                </p>
+                renderStackedLines(brandProfile.skuCountNote, {
+                  className: 'text-[11px] text-[var(--mu)]',
+                })
               ) : null}
             </div>
 
@@ -2827,14 +3722,39 @@ export const CompetitorMonitorView: React.FC<CompetitorMonitorViewProps> = ({
                 <Fish className="h-3.5 w-3.5 text-[var(--ac)]" />
                 <span>گونه‌های محصول</span>
               </div>
-              <div className="mt-1.5 font-semibold text-[var(--tx)]">
-                {resolvedSpecies.length > 0
-                  ? resolvedSpecies.join(' · ')
-                  : 'ثبت‌نشده'}
-              </div>
+              {resolvedSpecies.length > 0 ? (
+                <ul className="mt-1.5 space-y-1 font-semibold text-[var(--tx)]">
+                  {resolvedSpecies.map((sp, sIdx) => {
+                    const { englishName, persianShortName } = parseSpeciesWithPersianShortName(sp);
+                    return (
+                      <li key={`${sp}-${sIdx}`} className="flex items-start gap-1.5 leading-relaxed">
+                        <span
+                          aria-hidden="true"
+                          className="mt-1.5 h-1.5 w-1.5 shrink-0 rounded-full bg-[var(--ac)]/70"
+                        />
+                        <span>
+                          <span dir="ltr" className="font-semibold text-[var(--tx)]">
+                            {englishName}
+                          </span>
+                          {persianShortName ? (
+                            <>
+                              {' '}
+                              <span className="text-[9px] font-normal text-[var(--mu)]">
+                                {persianShortName}
+                              </span>
+                            </>
+                          ) : null}
+                        </span>
+                      </li>
+                    );
+                  })}
+                </ul>
+              ) : (
+                <div className="mt-1.5 font-semibold text-[var(--tx)]">ثبت‌نشده</div>
+              )}
               {nonFishSkus.length > 0 && (
-                <p className="mt-1 text-[10px] leading-relaxed text-[var(--ac)] font-medium">
-                  + {nonFishSkus.length} محصول غیرماهی (اونیگیری شیتاکه گیاهی و مرغ در آلمان)
+                <p className="mt-1.5 text-[10px] leading-relaxed text-[var(--ac)] font-medium">
+                  + {nonFishSkus.length} محصول غیرماهی
                 </p>
               )}
             </div>
@@ -2847,182 +3767,269 @@ export const CompetitorMonitorView: React.FC<CompetitorMonitorViewProps> = ({
               <div className="mt-1.5 font-semibold text-[var(--tx)]">
                 {resolvedOnlineStores.length} فروشگاه آنلاین
               </div>
-              {brandProfile?.ownStoreNote && (
-                <p className="mt-1 text-[11px] leading-relaxed text-[var(--mu)]">
-                  {brandProfile.ownStoreNote}
-                </p>
-              )}
+              {brandProfile?.ownStoreNote &&
+                renderStackedLines(brandProfile.ownStoreNote, {
+                  className: 'text-[11px] text-[var(--mu)]',
+                })}
             </div>
+          </div>
+        )}
 
+        {/* Dual Ratio Comparison: Retail vs Bulk & Export vs Domestic */}
+        {(effectiveSalesRatio || effectiveExportRatio) && (
+          <div className="grid grid-cols-1 gap-4 md:grid-cols-2">
             {effectiveSalesRatio && (
-              <div className="p-3.5 bg-[var(--ac)]/5">
-                <div className="flex items-center justify-between gap-1 text-[11px] text-[var(--mu)]">
-                  <div className="flex items-center gap-1.5">
-                    <Store className="h-3.5 w-3.5 text-[var(--ac)]" />
-                    <span>نسبت فروش خرده vs عمده</span>
+              <div className="rounded-xl border border-[var(--bd)] bg-[var(--sf2)]/50 p-4 space-y-3">
+                <div className="flex items-start justify-between gap-2">
+                  <div className="flex items-center gap-2 font-bold text-[var(--tx)]">
+                    <Store className="h-4 w-4 shrink-0 text-[var(--ac)]" />
+                    <span>نسبت فروش خرده‌فروشی (VAP) در برابر فله و عمده</span>
                   </div>
-                  {salesRatioSource && (
+                  {(effectiveSalesRatio.sourceUrl || salesRatioSource) && (
                     <a
-                      href={salesRatioSource.url}
+                      href={effectiveSalesRatio.sourceUrl || salesRatioSource?.url}
                       target="_blank"
                       rel="noopener noreferrer"
-                      title={salesRatioSource.label}
-                      className="inline-flex items-center gap-0.5 text-[10px] text-[var(--ac)] hover:underline shrink-0"
+                      title={effectiveSalesRatio.sourceLabel || salesRatioSource?.label}
+                      className="inline-flex items-center gap-1 shrink-0 rounded bg-[var(--ac)]/10 px-2 py-0.5 text-[10px] font-semibold text-[var(--ac)] hover:bg-[var(--ac)]/20 transition-colors"
                     >
-                      <span>منبع</span>
+                      <span>{effectiveSalesRatio.sourceLabel || 'منبع رسمی'}</span>
                       <ExternalLink className="h-2.5 w-2.5" />
                     </a>
                   )}
                 </div>
-                <div className="mt-1.5 font-bold text-[var(--tx)] text-[12px]">
-                  {effectiveSalesRatio.retailVapPercentage}
+
+                {typeof effectiveSalesRatio.retailPercent === 'number' &&
+                typeof effectiveSalesRatio.wholesalePercent === 'number' ? (
+                  <div>
+                    <div className="flex h-2.5 w-full overflow-hidden rounded-full bg-[var(--bd)]/60">
+                      <div
+                        className="h-full bg-[var(--ac)] transition-all duration-300"
+                        style={{ width: `${effectiveSalesRatio.retailPercent}%` }}
+                        title={`خرده‌فروشی / VAP: ${effectiveSalesRatio.retailPercent}٪`}
+                      />
+                      <div
+                        className="h-full bg-[var(--mu)]/55 transition-all duration-300"
+                        style={{ width: `${effectiveSalesRatio.wholesalePercent}%` }}
+                        title={`عمده و فله: ${effectiveSalesRatio.wholesalePercent}٪`}
+                      />
+                    </div>
+                    <div className="mt-1.5 flex justify-between font-mono-nums text-[11px] font-semibold">
+                      <span className="text-[var(--ac)]">
+                        خرده‌فروشی / VAP: {effectiveSalesRatio.retailPercent}٪
+                      </span>
+                      <span className="text-[var(--mu)]">
+                        فله و عمده: {effectiveSalesRatio.wholesalePercent}٪
+                      </span>
+                    </div>
+                  </div>
+                ) : (
+                  <div className="rounded-lg border border-dashed border-[var(--bd)] bg-[var(--sf)]/70 px-2.5 py-1.5 text-[11px] text-[var(--mu)]">
+                    نسبت عددی دقیق در گزارش‌های عمومی منتشر نشده است (تحلیل کیفی کانال‌ها)
+                  </div>
+                )}
+
+                <div className="grid grid-cols-1 gap-2.5 sm:grid-cols-2">
+                  <div className="rounded-lg border border-[var(--bd)] bg-[var(--sf)] p-2.5">
+                    <div className="text-[10px] font-medium text-[var(--mu)]">
+                      خرده‌فروشی و بسته‌بندی (Retail / VAP)
+                    </div>
+                    <div className="mt-1 text-[11px] font-semibold leading-relaxed text-[var(--tx)]">
+                      {effectiveSalesRatio.retailVapPercentage}
+                    </div>
+                  </div>
+                  <div className="rounded-lg border border-[var(--bd)] bg-[var(--sf)] p-2.5">
+                    <div className="text-[10px] font-medium text-[var(--mu)]">
+                      فله، عمده و هورکا (Bulk / HoReCa)
+                    </div>
+                    <div className="mt-1 text-[11px] font-semibold leading-relaxed text-[var(--tx)]">
+                      {effectiveSalesRatio.wholesaleBulkPercentage}
+                    </div>
+                  </div>
                 </div>
-                <div className="mt-2 flex h-2 w-full overflow-hidden rounded-full bg-[var(--bd)]/60">
-                  <div
-                    className="bg-[var(--ac)] h-full transition-all duration-300"
-                    style={{ width: '58%' }}
-                    title="خرده‌فروشی و ارزش‌افزوده: ۵۸٪"
-                  />
-                  <div
-                    className="bg-[var(--mu)]/60 h-full transition-all duration-300"
-                    style={{ width: '42%' }}
-                    title="عمده و فله: ۴۲٪"
-                  />
+
+                {effectiveSalesRatio.details && (
+                  <p className="text-[11px] leading-relaxed text-[var(--mu)]">
+                    {effectiveSalesRatio.details}
+                  </p>
+                )}
+              </div>
+            )}
+
+            {effectiveExportRatio && (
+              <div className="rounded-xl border border-[var(--bd)] bg-[var(--sf2)]/50 p-4 space-y-3">
+                <div className="flex items-start justify-between gap-2">
+                  <div className="flex items-center gap-2 font-bold text-[var(--tx)]">
+                    <Globe className="h-4 w-4 shrink-0 text-[var(--ac)]" />
+                    <span>نسبت صادرات در برابر فروش داخلی</span>
+                  </div>
+                  {(effectiveExportRatio.sourceUrl || exportRatioSource) && (
+                    <a
+                      href={effectiveExportRatio.sourceUrl || exportRatioSource?.url}
+                      target="_blank"
+                      rel="noopener noreferrer"
+                      title={effectiveExportRatio.sourceLabel || exportRatioSource?.label}
+                      className="inline-flex items-center gap-1 shrink-0 rounded bg-[var(--ac)]/10 px-2 py-0.5 text-[10px] font-semibold text-[var(--ac)] hover:bg-[var(--ac)]/20 transition-colors"
+                    >
+                      <span>{effectiveExportRatio.sourceLabel || 'منبع رسمی'}</span>
+                      <ExternalLink className="h-2.5 w-2.5" />
+                    </a>
+                  )}
                 </div>
-                <div className="mt-1 flex justify-between font-mono-nums text-[10px] text-[var(--mu)]">
-                  <span>خرده‌فروشی ۵۸٪</span>
-                  <span>عمده ۴۲٪</span>
+
+                {typeof effectiveExportRatio.exportPercent === 'number' &&
+                typeof effectiveExportRatio.domesticPercent === 'number' ? (
+                  <div>
+                    <div className="flex h-2.5 w-full overflow-hidden rounded-full bg-[var(--bd)]/60">
+                      <div
+                        className="h-full bg-[var(--ac)] transition-all duration-300"
+                        style={{ width: `${effectiveExportRatio.exportPercent}%` }}
+                        title={`صادرات: ${effectiveExportRatio.exportPercent}٪`}
+                      />
+                      <div
+                        className="h-full bg-amber-500/75 transition-all duration-300"
+                        style={{ width: `${effectiveExportRatio.domesticPercent}%` }}
+                        title={`فروش داخلی: ${effectiveExportRatio.domesticPercent}٪`}
+                      />
+                    </div>
+                    <div className="mt-1.5 flex justify-between font-mono-nums text-[11px] font-semibold">
+                      <span className="text-[var(--ac)]">
+                        صادرات: {effectiveExportRatio.exportPercent}٪
+                      </span>
+                      <span className="text-[var(--mu)]">
+                        فروش داخلی: {effectiveExportRatio.domesticPercent}٪
+                      </span>
+                    </div>
+                  </div>
+                ) : (
+                  <div className="rounded-lg border border-dashed border-[var(--bd)] bg-[var(--sf)]/70 px-2.5 py-1.5 text-[11px] text-[var(--mu)]">
+                    نسبت عددی دقیق در گزارش‌های عمومی منتشر نشده است (الگوی جغرافیایی فروش)
+                  </div>
+                )}
+
+                <div className="grid grid-cols-1 gap-2.5 sm:grid-cols-2">
+                  <div className="rounded-lg border border-[var(--bd)] bg-[var(--sf)] p-2.5">
+                    <div className="text-[10px] font-medium text-[var(--mu)]">
+                      صادرات (Export)
+                    </div>
+                    <div className="mt-1 text-[11px] font-semibold leading-relaxed text-[var(--tx)]">
+                      {effectiveExportRatio.exportPercentage}
+                    </div>
+                  </div>
+                  <div className="rounded-lg border border-[var(--bd)] bg-[var(--sf)] p-2.5">
+                    <div className="text-[10px] font-medium text-[var(--mu)]">
+                      فروش داخلی (Domestic)
+                    </div>
+                    <div className="mt-1 text-[11px] font-semibold leading-relaxed text-[var(--tx)]">
+                      {effectiveExportRatio.domesticPercentage}
+                    </div>
+                  </div>
                 </div>
+
+                {effectiveExportRatio.details && (
+                  <p className="text-[11px] leading-relaxed text-[var(--mu)]">
+                    {effectiveExportRatio.details}
+                  </p>
+                )}
               </div>
             )}
           </div>
         )}
 
         {/* Market Scale & Origins */}
-        <dl className="grid grid-cols-1 gap-x-6 gap-y-3 sm:grid-cols-2">
-          <div className="border-b border-[var(--bd)] pb-2.5">
-            <div className="flex items-center justify-between gap-2">
-              <dt className="text-[11px] text-[var(--mu)]">حجم تولید سالانه</dt>
-              {volumeSource && (
-                <a
-                  href={volumeSource.url}
-                  target="_blank"
-                  rel="noopener noreferrer"
-                  title={volumeSource.label}
-                  className="inline-flex items-center gap-1 text-[10px] text-[var(--ac)] hover:underline"
-                >
-                  <span>مستندات منبع</span>
-                  <ExternalLink className="h-2.5 w-2.5" />
-                </a>
-              )}
-            </div>
-            <dd className="mt-1 font-semibold text-[var(--tx)]">
-              {marketPos.annualVolume || '—'}
-            </dd>
-          </div>
-          <div className="border-b border-[var(--bd)] pb-2.5">
-            <div className="flex items-center justify-between gap-2">
-              <dt className="text-[11px] text-[var(--mu)]">سهم بازار</dt>
-              {volumeSource && (
-                <a
-                  href={volumeSource.url}
-                  target="_blank"
-                  rel="noopener noreferrer"
-                  title={volumeSource.label}
-                  className="inline-flex items-center gap-1 text-[10px] text-[var(--ac)] hover:underline"
-                >
-                  <span>مستندات منبع</span>
-                  <ExternalLink className="h-2.5 w-2.5" />
-                </a>
-              )}
-            </div>
-            <dd className="mt-1 font-semibold text-[var(--tx)]">
-              {marketPos.marketShare || '—'}
-            </dd>
-          </div>
-          <div className="border-b border-[var(--bd)] pb-2.5">
-            <div className="flex items-center justify-between gap-2">
-              <dt className="text-[11px] text-[var(--mu)]">کشورهای مبدأ پرورش</dt>
-              {originsSource && (
-                <a
-                  href={originsSource.url}
-                  target="_blank"
-                  rel="noopener noreferrer"
-                  title={originsSource.label}
-                  className="inline-flex items-center gap-1 text-[10px] text-[var(--ac)] hover:underline"
-                >
-                  <span>زنجیره تأمین</span>
-                  <ExternalLink className="h-2.5 w-2.5" />
-                </a>
-              )}
-            </div>
-            <dd className="mt-1 text-[var(--tx)]">
-              {marketPos.farmingOrigins || '—'}
-            </dd>
-          </div>
-          <div className="border-b border-[var(--bd)] pb-2.5">
-            <div className="flex items-center justify-between gap-2">
-              <dt className="text-[11px] text-[var(--mu)]">بازارهای هدف اصلی</dt>
-              {targetMarketsSource && (
-                <a
-                  href={targetMarketsSource.url}
-                  target="_blank"
-                  rel="noopener noreferrer"
-                  title={targetMarketsSource.label}
-                  className="inline-flex items-center gap-1 text-[10px] text-[var(--ac)] hover:underline"
-                >
-                  <span>نقشه حضور بازار</span>
-                  <ExternalLink className="h-2.5 w-2.5" />
-                </a>
-              )}
-            </div>
-            <dd className="mt-1 text-[var(--tx)]">
-              {marketPos.targetMarkets || '—'}
-            </dd>
-          </div>
-        </dl>
-
-        {/* Sales & Channel Ratio Breakdown (Retail vs Wholesale) */}
-        {effectiveSalesRatio && (
-          <div className="rounded-xl border border-[var(--bd)] bg-[var(--sf2)]/50 p-4 space-y-3">
-            <div className="flex items-center justify-between gap-2">
-              <div className="flex items-center gap-2 font-bold text-[var(--tx)]">
-                <Store className="h-4 w-4 text-[var(--ac)]" />
-                <span>تحلیل نسبت کانال‌های فروش: خرده‌فروشی (VAP) در برابر عمده و فله (Wholesale / HoReCa)</span>
+        {hasScaleOrOriginData && (
+          <dl className="grid grid-cols-1 gap-x-6 gap-y-3 sm:grid-cols-2">
+            <div className="border-b border-[var(--bd)] pb-2.5">
+              <div className="flex items-center justify-between gap-2">
+                <dt className="text-[11px] text-[var(--mu)]">حجم تولید سالانه</dt>
+                {volumeSource && (
+                  <a
+                    href={volumeSource.url}
+                    target="_blank"
+                    rel="noopener noreferrer"
+                    title={volumeSource.label}
+                    className="inline-flex items-center gap-1 text-[10px] text-[var(--ac)] hover:underline"
+                  >
+                    <span>مستندات منبع</span>
+                    <ExternalLink className="h-2.5 w-2.5" />
+                  </a>
+                )}
               </div>
-              {salesRatioSource ? (
-                <a
-                  href={salesRatioSource.url}
-                  target="_blank"
-                  rel="noopener noreferrer"
-                  title={salesRatioSource.label}
-                  className="inline-flex items-center gap-1 font-mono-nums shrink-0 text-[10px] font-semibold rounded bg-[var(--ac)]/10 text-[var(--ac)] px-2 py-0.5 hover:bg-[var(--ac)]/20 transition-colors"
-                >
-                  <span>گزارش سالانه هولدینگ</span>
-                  <ExternalLink className="h-2.5 w-2.5" />
-                </a>
-              ) : (
-                <span className="font-mono-nums shrink-0 text-[10px] font-semibold rounded bg-[var(--ac)]/10 text-[var(--ac)] px-2 py-0.5">
-                  گزارش سالانه هولدینگ
-                </span>
-              )}
+              <dd>
+                {renderStackedLines(marketPos.annualVolume, {
+                  className: 'font-semibold text-[var(--tx)]',
+                })}
+              </dd>
             </div>
-            <div className="grid grid-cols-1 sm:grid-cols-2 gap-3 pt-1">
-              <div className="rounded-lg border border-[var(--bd)] bg-[var(--sf)] p-3">
-                <div className="text-[11px] text-[var(--mu)]">خرده‌فروشی و محصولات بسته‌بندی‌شده (Consumer Products / VAP)</div>
-                <div className="mt-1 font-bold text-[var(--tx)] text-[13px]">{effectiveSalesRatio.retailVapPercentage}</div>
+            <div className="border-b border-[var(--bd)] pb-2.5">
+              <div className="flex items-center justify-between gap-2">
+                <dt className="text-[11px] text-[var(--mu)]">سهم بازار</dt>
+                {volumeSource && (
+                  <a
+                    href={volumeSource.url}
+                    target="_blank"
+                    rel="noopener noreferrer"
+                    title={volumeSource.label}
+                    className="inline-flex items-center gap-1 text-[10px] text-[var(--ac)] hover:underline"
+                  >
+                    <span>مستندات منبع</span>
+                    <ExternalLink className="h-2.5 w-2.5" />
+                  </a>
+                )}
               </div>
-              <div className="rounded-lg border border-[var(--bd)] bg-[var(--sf)] p-3">
-                <div className="text-[11px] text-[var(--mu)]">فروش عمده، فله و هورکا (Whole H&G / Foodservice / Wholesale)</div>
-                <div className="mt-1 font-bold text-[var(--tx)] text-[13px]">{effectiveSalesRatio.wholesaleBulkPercentage}</div>
-              </div>
+              <dd>
+                {renderStackedLines(marketPos.marketShare, {
+                  className: 'font-semibold text-[var(--tx)]',
+                })}
+              </dd>
             </div>
-            {effectiveSalesRatio.details && (
-              <p className="text-[11px] leading-relaxed text-[var(--mu)]">
-                {effectiveSalesRatio.details}
-              </p>
-            )}
-          </div>
+            <div className="border-b border-[var(--bd)] pb-2.5">
+              <div className="flex items-center justify-between gap-2">
+                <dt className="text-[11px] text-[var(--mu)]">کشورهای مبدأ پرورش</dt>
+                {originsSource && (
+                  <a
+                    href={originsSource.url}
+                    target="_blank"
+                    rel="noopener noreferrer"
+                    title={originsSource.label}
+                    className="inline-flex items-center gap-1 text-[10px] text-[var(--ac)] hover:underline"
+                  >
+                    <span>زنجیره تأمین</span>
+                    <ExternalLink className="h-2.5 w-2.5" />
+                  </a>
+                )}
+              </div>
+              <dd>
+                {renderStackedLines(marketPos.farmingOrigins, {
+                  splitComma: true,
+                  className: 'text-[var(--tx)]',
+                })}
+              </dd>
+            </div>
+            <div className="border-b border-[var(--bd)] pb-2.5">
+              <div className="flex items-center justify-between gap-2">
+                <dt className="text-[11px] text-[var(--mu)]">بازارهای هدف اصلی</dt>
+                {targetMarketsSource && (
+                  <a
+                    href={targetMarketsSource.url}
+                    target="_blank"
+                    rel="noopener noreferrer"
+                    title={targetMarketsSource.label}
+                    className="inline-flex items-center gap-1 text-[10px] text-[var(--ac)] hover:underline"
+                  >
+                    <span>نقشه حضور بازار</span>
+                    <ExternalLink className="h-2.5 w-2.5" />
+                  </a>
+                )}
+              </div>
+              <dd>
+                {renderStackedLines(marketPos.targetMarkets, {
+                  splitComma: true,
+                  className: 'text-[var(--tx)]',
+                })}
+              </dd>
+            </div>
+          </dl>
         )}
 
         {/* Certifications & Channels */}
@@ -3091,77 +4098,87 @@ export const CompetitorMonitorView: React.FC<CompetitorMonitorViewProps> = ({
         )}
 
         {/* Unified 2x2 Hairline SWOT Matrix */}
-        <div className="border-t border-[var(--bd)] pt-5">
-          <div className="mb-3 font-semibold text-[var(--mu)]">
-            تحلیل راهبردی SWOT
-          </div>
-          <div className="grid grid-cols-1 overflow-hidden rounded-xl border border-[var(--bd)] md:grid-cols-2">
-            {[
-              {
-                key: 'strengths' as const,
-                title: 'نقاط قوت (Strengths)',
-                icon: ShieldCheck,
-                tone: 'text-[var(--ok)]',
-                items: marketPos.swot.strengths,
-              },
-              {
-                key: 'weaknesses' as const,
-                title: 'نقاط ضعف (Weaknesses)',
-                icon: AlertTriangle,
-                tone: 'text-[var(--wn)]',
-                items: marketPos.swot.weaknesses,
-              },
-              {
-                key: 'opportunities' as const,
-                title: 'فرصت‌ها (Opportunities)',
-                icon: TrendingUp,
-                tone: 'text-[var(--ac)]',
-                items: marketPos.swot.opportunities,
-              },
-              {
-                key: 'threats' as const,
-                title: 'تهدیدها (Threats)',
-                icon: ShieldAlert,
-                tone: 'text-rose-600 dark:text-rose-400',
-                items: marketPos.swot.threats,
-              },
-            ].map((quad, idx) => {
-              const Icon = quad.icon;
-              return (
-                <div
-                  key={quad.key}
-                  className={`p-4 ${idx > 0 ? 'border-t border-[var(--bd)]' : ''} ${
-                    idx === 1 ? 'md:border-t-0 md:border-r md:border-[var(--bd)]' : ''
-                  } ${
-                    idx === 3 ? 'md:border-r md:border-[var(--bd)]' : ''
-                  }`}
-                >
+        {hasSwotData ? (
+          <div className="border-t border-[var(--bd)] pt-5">
+            <div className="mb-3 font-semibold text-[var(--mu)]">
+              تحلیل راهبردی SWOT
+            </div>
+            <div className="grid grid-cols-1 overflow-hidden rounded-xl border border-[var(--bd)] md:grid-cols-2">
+              {[
+                {
+                  key: 'strengths' as const,
+                  title: 'نقاط قوت (Strengths)',
+                  icon: ShieldCheck,
+                  tone: 'text-[var(--ok)]',
+                  items: marketPos.swot.strengths,
+                },
+                {
+                  key: 'weaknesses' as const,
+                  title: 'نقاط ضعف (Weaknesses)',
+                  icon: AlertTriangle,
+                  tone: 'text-[var(--wn)]',
+                  items: marketPos.swot.weaknesses,
+                },
+                {
+                  key: 'opportunities' as const,
+                  title: 'فرصت‌ها (Opportunities)',
+                  icon: TrendingUp,
+                  tone: 'text-[var(--ac)]',
+                  items: marketPos.swot.opportunities,
+                },
+                {
+                  key: 'threats' as const,
+                  title: 'تهدیدها (Threats)',
+                  icon: ShieldAlert,
+                  tone: 'text-rose-600 dark:text-rose-400',
+                  items: marketPos.swot.threats,
+                },
+              ].map((quad, idx) => {
+                const Icon = quad.icon;
+                return (
                   <div
-                    className={`mb-2.5 flex items-center gap-1.5 font-bold ${quad.tone}`}
+                    key={quad.key}
+                    className={`p-4 ${idx > 0 ? 'border-t border-[var(--bd)]' : ''} ${
+                      idx === 1 ? 'md:border-t-0 md:border-r md:border-[var(--bd)]' : ''
+                    } ${
+                      idx === 3 ? 'md:border-r md:border-[var(--bd)]' : ''
+                    }`}
                   >
-                    <Icon className="h-4 w-4 shrink-0" />
-                    <span>{quad.title}</span>
+                    <div
+                      className={`mb-2.5 flex items-center gap-1.5 font-bold ${quad.tone}`}
+                    >
+                      <Icon className="h-4 w-4 shrink-0" />
+                      <span>{quad.title}</span>
+                    </div>
+                    {quad.items.length > 0 ? (
+                      <ul className="space-y-1.5 text-[var(--tx)]">
+                        {quad.items.map((point, i) => (
+                          <li key={i} className="flex items-start gap-2 leading-relaxed">
+                            <span
+                              aria-hidden="true"
+                              className="mt-1.5 h-1 w-1 shrink-0 rounded-full bg-current opacity-60"
+                            />
+                            <span>{point}</span>
+                          </li>
+                        ))}
+                      </ul>
+                    ) : (
+                      <div className="text-[11px] text-[var(--mu)]">ثبت نشده</div>
+                    )}
                   </div>
-                  {quad.items.length > 0 ? (
-                    <ul className="space-y-1.5 text-[var(--tx)]">
-                      {quad.items.map((point, i) => (
-                        <li key={i} className="flex items-start gap-2 leading-relaxed">
-                          <span
-                            aria-hidden="true"
-                            className="mt-1.5 h-1 w-1 shrink-0 rounded-full bg-current opacity-60"
-                          />
-                          <span>{point}</span>
-                        </li>
-                      ))}
-                    </ul>
-                  ) : (
-                    <div className="text-[11px] text-[var(--mu)]">ثبت نشده</div>
-                  )}
-                </div>
-              );
-            })}
+                );
+              })}
+            </div>
           </div>
-        </div>
+        ) : (
+          !hasScaleOrOriginData &&
+          marketPos.certifications.length === 0 &&
+          marketPos.channels.length === 0 && (
+            <div className="rounded-lg border border-dashed border-[var(--bd)] py-5 text-center text-xs text-[var(--mu)]">
+              سایر بخش‌های جایگاه بازار (حجم تولید دقیق، گواهی‌ها و تحلیل SWOT) برای این برند هنوز تکمیل نشده‌اند.
+            </div>
+          )
+        )}
 
         {marketPolicyChangeLogs.length > 0 && (
           <div className="border-t border-[var(--bd)] pt-5 space-y-3">
@@ -3370,19 +4387,21 @@ export const CompetitorMonitorView: React.FC<CompetitorMonitorViewProps> = ({
                       .join('')
                       .toUpperCase();
 
-                  const skuSummary = c.research?.brandProfile?.totalSkus
-                    ? `${c.research.brandProfile.totalSkus} محصول برند`
-                    : c.ps.length > 0
-                      ? `${c.ps.length} محصول`
-                      : null;
-
-                  const subMeta = [
-                    c.country,
-                    skuSummary,
-                    c.status === 'تکمیل‌شده' ? 'تکمیل' : null,
-                  ]
-                    .filter(Boolean)
-                    .join(' · ');
+                  const liveOfficialSkuCount = (c.intelligence?.consumerSkus || []).filter(
+                    (s) => s.isActiveOnOfficialSite
+                  ).length;
+                  const effectiveTotalSkus =
+                    liveOfficialSkuCount > 0
+                      ? liveOfficialSkuCount
+                      : c.research?.brandProfile?.totalSkus;
+                  const skuCount =
+                    effectiveTotalSkus && effectiveTotalSkus > 0
+                      ? effectiveTotalSkus
+                      : c.ps.length > 0
+                        ? c.ps.length
+                        : 0;
+                  const skuSummary = skuCount > 0 ? `${skuCount} محصول` : null;
+                  const isDone = c.status === 'تکمیل‌شده' || c.status === 'تکمیل';
 
                   return (
                     <button
@@ -3414,8 +4433,24 @@ export const CompetitorMonitorView: React.FC<CompetitorMonitorViewProps> = ({
                         >
                           {c.name}
                         </span>
-                        <span className="mt-0.5 block truncate text-[11px] text-[var(--mu)]">
-                          {subMeta}
+                        <span className="mt-0.5 flex flex-wrap items-center gap-x-1 gap-y-0.5 text-[11px] text-[var(--mu)]">
+                          <span>{c.country}</span>
+                          {skuSummary && (
+                            <>
+                              <span aria-hidden="true">·</span>
+                              <span className="font-mono-nums">{skuSummary}</span>
+                            </>
+                          )}
+                          <span aria-hidden="true">·</span>
+                          <span
+                            className={
+                              isDone
+                                ? 'font-semibold text-[var(--ok)]'
+                                : 'text-[9px] font-light text-rose-500/80 dark:text-rose-400/80'
+                            }
+                          >
+                            {isDone ? 'تکمیل' : 'در حال تکمیل'}
+                          </span>
                         </span>
                       </span>
 
@@ -3570,27 +4605,66 @@ export const CompetitorMonitorView: React.FC<CompetitorMonitorViewProps> = ({
                         ),
                       },
                       {
-                        label: 'تعداد محصولات و گونه‌ها',
-                        render: (c: EnrichedCompetitor) => {
+                        label: 'تعداد محصولات',
+                        render: (c: (typeof enrichedCompetitors)[number]) => {
                           const bp = c.research?.brandProfile;
+                          const liveOfficialSkuCount = (c.intelligence?.consumerSkus || []).filter(
+                            (s) => s.isActiveOnOfficialSite
+                          ).length;
                           const skuCount =
-                            bp?.skuCountLabel ||
-                            (bp?.totalSkus
-                              ? `${bp.totalSkus} محصول برند`
-                              : c.ps.length
-                                ? `${c.ps.length} محصول`
-                                : '—');
+                            liveOfficialSkuCount > 0
+                              ? bp?.skuCountLabel && bp?.totalSkus === liveOfficialSkuCount
+                                ? bp.skuCountLabel
+                                : `${liveOfficialSkuCount} محصول برند`
+                              : bp?.skuCountLabel ||
+                                (bp?.totalSkus
+                                  ? `${bp.totalSkus} محصول برند`
+                                  : c.ps.length
+                                    ? `${c.ps.length} محصول`
+                                    : '—');
                           return (
-                            <div className="space-y-1">
-                              <div className="font-semibold text-[var(--tx)]">
-                                {skuCount}
-                              </div>
-                              {bp?.species?.length ? (
-                                <div className="text-[11px] text-[var(--mu)]">
-                                  گونه‌ها: {bp.species.join('، ')}
-                                </div>
-                              ) : null}
+                            <div className="font-semibold text-[var(--tx)]">
+                              {skuCount}
                             </div>
+                          );
+                        },
+                      },
+                      {
+                        label: 'گونه‌های محصول',
+                        render: (c: EnrichedCompetitor) => {
+                          const species = c.research?.brandProfile?.species || [];
+                          if (!species.length) {
+                            return <span className="text-[var(--mu)]">ثبت نشده</span>;
+                          }
+                          return (
+                            <ul className="space-y-1">
+                              {species.map((sp, idx) => {
+                                const { englishName, persianShortName } =
+                                  parseSpeciesWithPersianShortName(sp);
+                                return (
+                                  <li
+                                    key={`${sp}-${idx}`}
+                                    className="flex items-start gap-1.5"
+                                  >
+                                    <span
+                                      aria-hidden="true"
+                                      className="mt-1.5 h-1.5 w-1.5 shrink-0 rounded-full bg-[var(--ac)]/70"
+                                    />
+                                    <span>
+                                      <span dir="ltr">{englishName}</span>
+                                      {persianShortName ? (
+                                        <>
+                                          {' '}
+                                          <span className="text-[9px] font-normal text-[var(--mu)]">
+                                            {persianShortName}
+                                          </span>
+                                        </>
+                                      ) : null}
+                                    </span>
+                                  </li>
+                                );
+                              })}
+                            </ul>
                           );
                         },
                       },
@@ -3623,32 +4697,118 @@ export const CompetitorMonitorView: React.FC<CompetitorMonitorViewProps> = ({
                         render: (c: EnrichedCompetitor) => {
                           if (!c.ps.length) return <span className="text-[var(--mu)]">—</span>;
                           const vals = c.ps.map((p) => p.usd);
+                          const medianSpecies = detectPriceMedianSpeciesLabel(c.ps, c.group);
                           return (
-                            <div dir="ltr" className="font-mono-nums text-right">
-                              <div className="font-bold text-[var(--tx)]">
-                                میانه: ${median(vals).toFixed(2)}
+                            <div dir="rtl" className="text-right">
+                              <div className="flex flex-wrap items-baseline gap-1.5 font-bold text-[var(--tx)]">
+                                <span>میانه:</span>
+                                <span dir="ltr" className="font-mono-nums">
+                                  ${median(vals).toFixed(2)}
+                                </span>
+                                {medianSpecies && (
+                                  <span className="text-[11px] font-normal text-[var(--mu)]">
+                                    ({medianSpecies})
+                                  </span>
+                                )}
                               </div>
-                              <div className="text-[11px] text-[var(--mu)]">
-                                ${Math.min(...vals).toFixed(2)} – $
-                                {Math.max(...vals).toFixed(2)} ({c.ps.length} SKU)
+                              <div className="mt-0.5 flex flex-wrap items-center gap-1 text-[11px] text-[var(--mu)]">
+                                <span dir="ltr" className="font-mono-nums">
+                                  ${Math.min(...vals).toFixed(2)} – $
+                                  {Math.max(...vals).toFixed(2)}
+                                </span>
+                                <span className="font-mono-nums">
+                                  ({c.ps.length} محصول)
+                                </span>
                               </div>
                             </div>
                           );
                         },
                       },
                       {
-                        label: 'حجم تولید / سهم بازار',
+                        label: 'حجم تولید سالانه',
                         render: (c: EnrichedCompetitor) => {
-                          const mp = c.research?.marketPosition;
-                          if (!mp?.annualVolume && !mp?.marketShare) {
+                          const annualVolume = c.research?.marketPosition?.annualVolume;
+                          if (!annualVolume) {
+                            return <span className="text-[var(--mu)]">ثبت نشده</span>;
+                          }
+                          const lines = splitCardLines(annualVolume);
+                          if (lines.length <= 1) {
+                            return <div>{lines[0]}</div>;
+                          }
+                          return (
+                            <ul className="space-y-1">
+                              {lines.map((line, idx) => (
+                                <li key={idx} className="flex items-start gap-1.5">
+                                  <span
+                                    aria-hidden="true"
+                                    className="mt-1.5 h-1.5 w-1.5 shrink-0 rounded-full bg-[var(--ac)]/70"
+                                  />
+                                  <span>{line}</span>
+                                </li>
+                              ))}
+                            </ul>
+                          );
+                        },
+                      },
+                      {
+                        label: 'سهم بازار',
+                        render: (c: EnrichedCompetitor) => {
+                          const marketShare = c.research?.marketPosition?.marketShare;
+                          if (!marketShare) {
+                            return <span className="text-[var(--mu)]">ثبت نشده</span>;
+                          }
+                          const lines = splitCardLines(marketShare);
+                          if (lines.length <= 1) {
+                            return <div>{lines[0]}</div>;
+                          }
+                          return (
+                            <ul className="space-y-1">
+                              {lines.map((line, idx) => (
+                                <li key={idx} className="flex items-start gap-1.5">
+                                  <span
+                                    aria-hidden="true"
+                                    className="mt-1.5 h-1.5 w-1.5 shrink-0 rounded-full bg-[var(--ac)]/70"
+                                  />
+                                  <span>{line}</span>
+                                </li>
+                              ))}
+                            </ul>
+                          );
+                        },
+                      },
+                      {
+                        label: 'سهم خرده و عمده',
+                        render: (c: EnrichedCompetitor) => {
+                          const isMowiBrand =
+                            c.id === 12 || /mowi/i.test(c.name);
+                          const isCromarisBrand =
+                            c.id === 9 || /cromaris/i.test(c.name);
+                          const sr =
+                            c.research?.marketPosition?.salesRatio ||
+                            BRAND_MARKET_RATIOS[c.id]?.salesRatio ||
+                            (isMowiBrand ? MOWI_SALES_RATIO : isCromarisBrand ? CROMARIS_SALES_RATIO : undefined);
+                          if (
+                            !sr ||
+                            (!sr.retailVapPercentage && !sr.wholesaleBulkPercentage)
+                          ) {
                             return <span className="text-[var(--mu)]">ثبت نشده</span>;
                           }
                           return (
-                            <div className="space-y-1">
-                              {mp?.annualVolume && <div>{mp.annualVolume}</div>}
-                              {mp?.marketShare && (
-                                <div className="text-[11px] text-[var(--mu)]">
-                                  {mp.marketShare}
+                            <div className="space-y-1.5">
+                              {sr.retailVapPercentage && (
+                                <div>
+                                  <span className="font-semibold text-[var(--ac)]">
+                                    خرده‌فروشی / VAP:{' '}
+                                  </span>
+                                  <span>{sr.retailVapPercentage}</span>
+                                </div>
+                              )}
+                              {sr.wholesaleBulkPercentage && (
+                                <div>
+                                  <span className="font-semibold text-[var(--mu)]">
+                                    عمده و فله:{' '}
+                                  </span>
+                                  <span>{sr.wholesaleBulkPercentage}</span>
                                 </div>
                               )}
                             </div>
@@ -3656,30 +4816,146 @@ export const CompetitorMonitorView: React.FC<CompetitorMonitorViewProps> = ({
                         },
                       },
                       {
-                        label: 'انواع بسته‌بندی و اوزان',
+                        label: 'سهم صادرات و فروش داخلی',
                         render: (c: EnrichedCompetitor) => {
-                          const pk = c.research?.packaging;
-                          if (!pk?.format && !pk?.packagingTypes?.length && !pk?.weightRange) {
-                            return '—';
+                          const isMowiBrand =
+                            c.id === 12 || /mowi/i.test(c.name);
+                          const isCromarisBrand =
+                            c.id === 9 || /cromaris/i.test(c.name);
+                          const er =
+                            c.research?.marketPosition?.exportDomesticRatio ||
+                            BRAND_MARKET_RATIOS[c.id]?.exportDomesticRatio ||
+                            (isMowiBrand
+                              ? MOWI_EXPORT_DOMESTIC_RATIO
+                              : isCromarisBrand
+                                ? CROMARIS_EXPORT_DOMESTIC_RATIO
+                                : undefined);
+                          if (
+                            !er ||
+                            (!er.exportPercentage && !er.domesticPercentage)
+                          ) {
+                            return <span className="text-[var(--mu)]">ثبت نشده</span>;
                           }
                           return (
-                            <div className="space-y-1">
-                              {pk.packagingTypes?.length ? (
-                                <div className="font-medium">
-                                  {pk.packagingTypes.map((t) => t.name).join(' · ')}
+                            <div className="space-y-1.5">
+                              {er.exportPercentage && (
+                                <div>
+                                  <span className="font-semibold text-[var(--ac)]">
+                                    صادرات:{' '}
+                                  </span>
+                                  <span>{er.exportPercentage}</span>
                                 </div>
-                              ) : pk.format ? (
-                                <div>{pk.format}</div>
-                              ) : null}
-                              {pk.weightRange && (
-                                <div
-                                  dir="ltr"
-                                  className="font-mono-nums text-right text-[11px] text-[var(--mu)]"
-                                >
-                                  {pk.weightRange}
+                              )}
+                              {er.domesticPercentage && (
+                                <div>
+                                  <span className="font-semibold text-[var(--mu)]">
+                                    فروش داخلی:{' '}
+                                  </span>
+                                  <span>{er.domesticPercentage}</span>
                                 </div>
                               )}
                             </div>
+                          );
+                        },
+                      },
+                      {
+                        label: 'انواع بسته‌بندی',
+                        render: (c: EnrichedCompetitor) => {
+                          const pk = c.research?.packaging;
+                          if (pk?.packagingTypes?.length) {
+                            return (
+                              <ul className="space-y-1 font-medium">
+                                {pk.packagingTypes.map((t, idx) => (
+                                  <li
+                                    key={`${t.name}-${idx}`}
+                                    className="flex items-start gap-1.5"
+                                  >
+                                    <span
+                                      aria-hidden="true"
+                                      className="mt-1.5 h-1.5 w-1.5 shrink-0 rounded-full bg-[var(--ac)]/70"
+                                    />
+                                    <span>{t.name}</span>
+                                  </li>
+                                ))}
+                              </ul>
+                            );
+                          }
+                          if (pk?.format) {
+                            const lines = splitCardLines(pk.format);
+                            return lines.length <= 1 ? (
+                              <div>{lines[0]}</div>
+                            ) : (
+                              <ul className="space-y-1">
+                                {lines.map((line, idx) => (
+                                  <li key={idx} className="flex items-start gap-1.5">
+                                    <span
+                                      aria-hidden="true"
+                                      className="mt-1.5 h-1.5 w-1.5 shrink-0 rounded-full bg-[var(--ac)]/70"
+                                    />
+                                    <span>{line}</span>
+                                  </li>
+                                ))}
+                              </ul>
+                            );
+                          }
+                          return <span className="text-[var(--mu)]">—</span>;
+                        },
+                      },
+                      {
+                        label: 'اوزان بسته‌بندی',
+                        render: (c: EnrichedCompetitor) => {
+                          const weightRange = c.research?.packaging?.weightRange;
+                          if (!weightRange) {
+                            return <span className="text-[var(--mu)]">—</span>;
+                          }
+                          const lines = formatWeightRangeLines(weightRange);
+                          if (!lines.length) {
+                            return <span className="text-[var(--mu)]">—</span>;
+                          }
+                          return (
+                            <ul className="space-y-1">
+                              {lines.map((line, idx) => {
+                                const isLatinOnly = !/[\u0600-\u06FF]/.test(line);
+                                return (
+                                  <li key={idx} className="flex items-start gap-1.5">
+                                    <span
+                                      aria-hidden="true"
+                                      className="mt-1.5 h-1.5 w-1.5 shrink-0 rounded-full bg-[var(--ac)]/70"
+                                    />
+                                    <span
+                                      dir={isLatinOnly ? 'ltr' : 'rtl'}
+                                      className={
+                                        isLatinOnly ? 'font-mono-nums text-left' : ''
+                                      }
+                                    >
+                                      {line}
+                                    </span>
+                                  </li>
+                                );
+                              })}
+                            </ul>
+                          );
+                        },
+                      },
+                      {
+                        label: 'گواهینامه‌ها',
+                        render: (c: EnrichedCompetitor) => {
+                          const certs = c.research?.marketPosition?.certifications || [];
+                          if (!certs.length) {
+                            return <span className="text-[var(--mu)]">ثبت نشده</span>;
+                          }
+                          return (
+                            <ul className="space-y-1">
+                              {certs.map((cert, idx) => (
+                                <li
+                                  key={`${cert}-${idx}`}
+                                  className="flex items-start gap-1.5"
+                                >
+                                  <Check className="mt-0.5 h-3 w-3 shrink-0 text-[var(--ok)]" />
+                                  <span>{cert}</span>
+                                </li>
+                              ))}
+                            </ul>
                           );
                         },
                       },
@@ -3781,24 +5057,22 @@ export const CompetitorMonitorView: React.FC<CompetitorMonitorViewProps> = ({
                       <h1 className="text-xl font-bold tracking-tight text-[var(--tx)] md:text-2xl">
                         {selectedCompetitor.name}
                       </h1>
-                      <div className="mt-1.5 flex flex-wrap items-center gap-x-2 gap-y-1 text-xs text-[var(--mu)]">
+                      <div className="mt-1.5 flex flex-wrap items-center gap-x-2.5 gap-y-1 text-xs text-[var(--mu)]">
                         <span className="font-medium text-[var(--tx)]">
-                          {selectedCompetitor.country}
+                          {selectedCompetitor.country.replace(/\s*\(زیرمجموعه.*?\)/g, '').trim()}
                         </span>
-                        <span aria-hidden="true">·</span>
-                        <span>{selectedCompetitor.group}</span>
                         <span aria-hidden="true">·</span>
                         <span
                           className={`font-semibold ${
-                            selectedCompetitor.status === 'تکمیل‌شده'
+                            selectedCompetitor.status === 'تکمیل‌شده' || selectedCompetitor.status === 'تکمیل'
                               ? 'text-[var(--ok)]'
-                              : 'text-[var(--ac)]'
+                              : 'text-[var(--wn)]'
                           }`}
                         >
                           وضعیت داده:{' '}
-                          {selectedCompetitor.status === 'تکمیل‌شده'
+                          {selectedCompetitor.status === 'تکمیل‌شده' || selectedCompetitor.status === 'تکمیل'
                             ? 'تکمیل'
-                            : selectedCompetitor.status}
+                            : 'ناقص'}
                         </span>
                       </div>
                     </div>
@@ -3904,10 +5178,10 @@ export const CompetitorMonitorView: React.FC<CompetitorMonitorViewProps> = ({
                 )}
               </section>
 
-              {/* Standardized 5 Competitor KPIs */}
-              <div className="grid grid-cols-1 items-stretch gap-3 sm:grid-cols-2 lg:grid-cols-5">
+              {/* Standardized 5 Competitor KPIs: 3 top, 2 bottom */}
+              <div className="grid grid-cols-1 items-stretch gap-3 md:grid-cols-3">
                 {/* KPI 1: Branded SKUs */}
-                <div className="flex flex-col justify-between rounded-xl border border-[var(--bd)] bg-[var(--sf)] p-4">
+                <div className="flex flex-col rounded-xl border border-[var(--bd)] bg-[var(--sf)] p-3.5">
                   <div>
                     <div className="flex items-center justify-between gap-2">
                       <span className="text-xs font-semibold text-[var(--mu)]">
@@ -3917,7 +5191,7 @@ export const CompetitorMonitorView: React.FC<CompetitorMonitorViewProps> = ({
                     </div>
                     <div
                       dir="rtl"
-                      className="tabular-nums mt-2.5 text-right text-2xl font-bold tracking-tight text-[var(--tx)]"
+                      className="tabular-nums mt-1.5 text-right text-2xl font-bold tracking-tight text-[var(--tx)]"
                     >
                       {activeOfficialSkus.length > 0
                         ? `${activeOfficialSkus.length} SKU رسمی`
@@ -3925,13 +5199,13 @@ export const CompetitorMonitorView: React.FC<CompetitorMonitorViewProps> = ({
                     </div>
                   </div>
 
-                  <div className="mt-3.5 space-y-1.5 border-t border-[var(--bd)] pt-3 text-[11px] leading-relaxed text-[var(--mu)]">
+                  <div className="mt-2 space-y-1.5 border-t border-[var(--bd)] pt-2.5 text-xs leading-relaxed text-[var(--mu)]">
                     {officialMarketsBreakdown.length > 0 ? (
                       <>
                         <div className="text-[var(--tx)]">
                           استخراج‌شده از منابع رسمی و کاتالوگ آنلاین برند:
                         </div>
-                        <div className="flex flex-wrap items-center gap-x-2 gap-y-1 pt-0.5 font-mono-nums text-[10px]">
+                        <div className="flex flex-wrap items-center gap-x-2 gap-y-1 pt-0.5 font-mono-nums text-[11px]">
                           {officialMarketsBreakdown.map((mk, mkIdx) => (
                             <React.Fragment key={mk.marketCountry}>
                               {mkIdx > 0 && <span className="text-[var(--bd)]">·</span>}
@@ -3979,7 +5253,7 @@ export const CompetitorMonitorView: React.FC<CompetitorMonitorViewProps> = ({
                 </div>
 
                 {/* KPI 2: Product Species */}
-                <div className="flex flex-col justify-between rounded-xl border border-[var(--bd)] bg-[var(--sf)] p-4">
+                <div className="flex flex-col rounded-xl border border-[var(--bd)] bg-[var(--sf)] p-3.5">
                   <div>
                     <div className="flex items-center justify-between gap-2">
                       <span className="text-xs font-semibold text-[var(--mu)]">
@@ -3987,62 +5261,59 @@ export const CompetitorMonitorView: React.FC<CompetitorMonitorViewProps> = ({
                       </span>
                       <Fish className="h-4 w-4 shrink-0 text-[var(--ac)]" />
                     </div>
-                    <div className="tabular-nums mt-2.5 text-right text-2xl font-bold tracking-tight text-[var(--tx)]">
+                    <div className="tabular-nums mt-1.5 text-right text-2xl font-bold tracking-tight text-[var(--tx)]">
                       {resolvedSpecies.length > 0
                         ? `${resolvedSpecies.length} گونه`
                         : 'ثبت‌نشده'}
                     </div>
                   </div>
 
-                  <div className="mt-3.5 border-t border-[var(--bd)] pt-3 text-[11px] leading-relaxed">
+                  <div className="mt-2 border-t border-[var(--bd)] pt-2.5 text-xs leading-relaxed">
                     {resolvedSpecies.length > 0 ? (
                       <>
-                        <ol className="space-y-1.5 max-h-[72px] overflow-y-auto pr-1 custom-scrollbar">
+                        <ol className="space-y-1 max-h-[160px] overflow-y-auto pr-1 custom-scrollbar">
                           {resolvedSpecies.map((sp, idx) => {
-                            const match = sp.match(/^(.*?)\s*\((.+)\)$/);
-                            const mainName = match ? match[1].trim() : sp;
-                            const subLabel = match ? match[2].trim() : null;
+                            const { englishName, persianShortName } =
+                              parseSpeciesWithPersianShortName(sp);
                             return (
                               <li
                                 key={`${sp}-${idx}`}
-                                className="flex items-baseline gap-2"
+                                className="flex items-center gap-1.5 py-0.5 font-medium text-[var(--tx)]"
                               >
-                                <span className="font-mono-nums shrink-0 text-[10px] font-semibold text-[var(--ac)]">
+                                <span className="font-mono-nums shrink-0 text-[11px] text-[var(--ac)]">
                                   {String(idx + 1).padStart(2, '۰')}
                                 </span>
-                                <span className="min-w-0">
-                                  <span className="font-medium text-[var(--tx)]">
-                                    {mainName}
-                                  </span>
-                                  {subLabel && (
-                                    <span
-                                      dir="ltr"
-                                      className="mr-1.5 inline-block text-[10px] text-[var(--mu)]"
-                                    >
-                                      ({subLabel})
-                                    </span>
-                                  )}
+                                <span className="leading-relaxed">
+                                  <span dir="ltr">{englishName}</span>
+                                  {persianShortName ? (
+                                    <>
+                                      {' '}
+                                      <span className="text-[9px] font-normal text-[var(--mu)]">
+                                        {persianShortName}
+                                      </span>
+                                    </>
+                                  ) : null}
                                 </span>
                               </li>
                             );
                           })}
                         </ol>
                         {nonFishSkus.length > 0 && (
-                          <div className="mt-1.5 text-[10px] font-medium text-[var(--ac)]">
-                            + {nonFishSkus.length} محصول غیرماهی (اونیگیری شیتاکه و مرغ · آلمان)
+                          <div className="mt-1.5 text-[11px] font-medium text-[var(--ac)]">
+                            + {nonFishSkus.length} محصول غیرماهی
                           </div>
                         )}
                       </>
                     ) : (
                       <span className="text-[var(--mu)]">
-                        گونه ماهی/آبزی (سالمون، باراماندی، میگو…) ثبت نشده
+                        گونه ماهی/آبزی ثبت نشده
                       </span>
                     )}
                   </div>
                 </div>
 
                 {/* KPI 3: Online Stores */}
-                <div className="flex flex-col justify-between rounded-xl border border-[var(--bd)] bg-[var(--sf)] p-4">
+                <div className="flex flex-col rounded-xl border border-[var(--bd)] bg-[var(--sf)] p-3.5">
                   <div>
                     <div className="flex items-center justify-between gap-2">
                       <span className="text-xs font-semibold text-[var(--mu)]">
@@ -4050,7 +5321,7 @@ export const CompetitorMonitorView: React.FC<CompetitorMonitorViewProps> = ({
                       </span>
                       <Store className="h-4 w-4 shrink-0 text-[var(--ac)]" />
                     </div>
-                    <div className="tabular-nums mt-2.5 text-right text-2xl font-bold tracking-tight text-[var(--tx)]">
+                    <div className="tabular-nums mt-1.5 text-right text-2xl font-bold tracking-tight text-[var(--tx)]">
                       {resolvedOnlineStores.length > 0
                         ? `${resolvedOnlineStores.length} فروشگاه`
                         : storeCount > 0
@@ -4059,58 +5330,33 @@ export const CompetitorMonitorView: React.FC<CompetitorMonitorViewProps> = ({
                     </div>
                   </div>
 
-                  <div className="mt-3.5 space-y-1.5 border-t border-[var(--bd)] pt-3 text-[11px] leading-relaxed">
-                    <div className="flex items-center justify-between gap-2">
-                      <span className="text-[var(--mu)]">فروشگاه اختصاصی:</span>
-                      <span
-                        className={`font-semibold ${
-                          brandProfile?.hasOwnOnlineStore
-                            ? 'text-[var(--ok)]'
-                            : 'text-[var(--tx)]'
-                        }`}
-                      >
-                        {brandProfile?.hasOwnOnlineStore
-                          ? 'فعال (D2C)'
-                          : brandProfile
-                            ? 'ندارد'
-                            : 'نامشخص'}
-                      </span>
-                    </div>
+                  <div className="mt-2 space-y-1.5 border-t border-[var(--bd)] pt-2.5 text-xs leading-relaxed">
                     {resolvedOnlineStores.length > 0 ? (
-                      <div className="max-h-[56px] overflow-y-auto space-y-1 pr-1 custom-scrollbar">
+                      <div className="max-h-[160px] overflow-y-auto space-y-1 pr-1 custom-scrollbar">
                         {resolvedOnlineStores.map((storeName, sIdx) => {
-                          const cleanStore = storeName.replace(/\s*\(.*?\)/g, '').trim().toLowerCase();
-                          const matchedRow = selectedCompetitor.ps.find(
-                            (r) => r.store.toLowerCase().includes(cleanStore) && r.link
+                          const storeLink = resolveOnlineStoreLink(
+                            storeName,
+                            selectedCompetitor.ps,
+                            selectedCompetitor.intelligence?.sources || [],
+                            currentResearch.visualIdentity.website
                           );
-                          const matchedSource = (selectedCompetitor.intelligence?.sources || []).find(
-                            (src: { sourceUrl?: string; sourceTitle?: string }) =>
-                              src.sourceUrl &&
-                              (src.sourceTitle?.toLowerCase().includes(cleanStore) ||
-                                src.sourceUrl.toLowerCase().includes(cleanStore))
-                          );
-                          const storeLink =
-                            matchedRow?.link ||
-                            matchedSource?.sourceUrl ||
-                            currentResearch.visualIdentity.website;
                           const cleanName = storeName.replace(/\s*\(.*?\)/g, '');
                           return (
-                            <div key={sIdx} className="flex items-center justify-between text-[11px]">
-                              <span className="font-medium text-[var(--tx)] truncate">
-                                {cleanName}
-                              </span>
+                            <div key={sIdx} className="flex items-center justify-between text-xs">
                               {storeLink ? (
                                 <a
                                   href={storeLink}
                                   target="_blank"
                                   rel="noopener noreferrer"
-                                  className="inline-flex items-center gap-0.5 text-[10px] text-[var(--ac)] hover:underline shrink-0"
+                                  className="font-medium text-[var(--ac)] hover:underline truncate"
+                                  title={`مشاهده فروشگاه ${cleanName}`}
                                 >
-                                  <span>مشاهده</span>
-                                  <ExternalLink className="h-2.5 w-2.5" />
+                                  {cleanName}
                                 </a>
                               ) : (
-                                <span className="text-[10px] text-[var(--mu)]">—</span>
+                                <span className="font-medium text-[var(--tx)] truncate">
+                                  {cleanName}
+                                </span>
                               )}
                             </div>
                           );
@@ -4123,9 +5369,12 @@ export const CompetitorMonitorView: React.FC<CompetitorMonitorViewProps> = ({
                     )}
                   </div>
                 </div>
+              </div>
 
+              {/* Bottom 2 cards */}
+              <div className="grid grid-cols-1 items-stretch gap-3 md:grid-cols-2">
                 {/* KPI 4: Package Weight Range */}
-                <div className="flex flex-col justify-between rounded-xl border border-[var(--bd)] bg-[var(--sf)] p-4">
+                <div className="flex flex-col rounded-xl border border-[var(--bd)] bg-[var(--sf)] p-3.5">
                   <div>
                     <div className="flex items-center justify-between gap-2">
                       <span className="text-xs font-semibold text-[var(--mu)]">
@@ -4135,7 +5384,7 @@ export const CompetitorMonitorView: React.FC<CompetitorMonitorViewProps> = ({
                     </div>
                     <div
                       dir={weights.length ? 'ltr' : 'rtl'}
-                      className="tabular-nums mt-2.5 text-right text-2xl font-bold tracking-tight text-[var(--tx)]"
+                      className="tabular-nums mt-1.5 text-right text-2xl font-bold tracking-tight text-[var(--tx)]"
                     >
                       {weights.length
                         ? `${Math.round(Math.min(...weights))}–${Math.round(Math.max(...weights))} g`
@@ -4143,25 +5392,39 @@ export const CompetitorMonitorView: React.FC<CompetitorMonitorViewProps> = ({
                     </div>
                   </div>
 
-                  <div className="mt-3.5 space-y-1.5 border-t border-[var(--bd)] pt-3 text-[11px] leading-relaxed">
-                    {currentResearch.packaging.packagingTypes?.length ? (
-                      <div className="flex items-center justify-between gap-2">
-                        <span className="text-[var(--mu)]">تنوع بسته‌بندی:</span>
-                        <span className="font-mono-nums font-semibold text-[var(--tx)]">
-                          {currentResearch.packaging.packagingTypes.length} فرمت
-                        </span>
+                  <div className="mt-2 border-t border-[var(--bd)] pt-2.5 text-xs leading-relaxed">
+                    {currentResearch.packaging.weightRange ? (
+                      <ul className="space-y-1.5 font-medium text-[var(--tx)]">
+                        {formatWeightRangeLines(currentResearch.packaging.weightRange).map(
+                          (line, idx) => {
+                            const isLatinOnly = !/[\u0600-\u06FF]/.test(line);
+                            return (
+                              <li key={idx} className="flex items-start gap-2 leading-relaxed">
+                                <span
+                                  aria-hidden="true"
+                                  className="mt-1.5 h-1.5 w-1.5 shrink-0 rounded-full bg-[var(--ac)]/70"
+                                />
+                                <span
+                                  dir={isLatinOnly ? 'ltr' : 'rtl'}
+                                  className={isLatinOnly ? 'font-mono-nums text-left' : ''}
+                                >
+                                  {line}
+                                </span>
+                              </li>
+                            );
+                          }
+                        )}
+                      </ul>
+                    ) : (
+                      <div className="text-[var(--mu)]">
+                        بازه وزنی بسته‌های خرده‌فروشی
                       </div>
-                    ) : null}
-                    <div className="text-[var(--tx)] leading-relaxed truncate">
-                      {currentResearch.packaging.weightRange
-                        ? currentResearch.packaging.weightRange
-                        : 'بازه وزنی بسته‌های خرده‌فروشی'}
-                    </div>
+                    )}
                   </div>
                 </div>
 
                 {/* KPI 5: Product Cut & Processing Types */}
-                <div className="flex flex-col justify-between rounded-xl border border-[var(--bd)] bg-[var(--sf)] p-4">
+                <div className="flex flex-col rounded-xl border border-[var(--bd)] bg-[var(--sf)] p-3.5">
                   <div>
                     <div className="flex items-center justify-between gap-2">
                       <span className="text-xs font-semibold text-[var(--mu)]">
@@ -4169,35 +5432,27 @@ export const CompetitorMonitorView: React.FC<CompetitorMonitorViewProps> = ({
                       </span>
                       <Scissors className="h-4 w-4 shrink-0 text-[var(--ac)]" />
                     </div>
-                    <div className="tabular-nums mt-2.5 text-right text-2xl font-bold tracking-tight text-[var(--tx)]">
+                    <div className="tabular-nums mt-1.5 text-right text-2xl font-bold tracking-tight text-[var(--tx)]">
                       {resolvedCutItems.length > 0
                         ? `${resolvedCutItems.length} نوع`
                         : 'ثبت‌نشده'}
                     </div>
                   </div>
 
-                  <div className="mt-3.5 border-t border-[var(--bd)] pt-3 text-[11px] leading-relaxed">
+                  <div className="mt-2 border-t border-[var(--bd)] pt-2.5 text-xs leading-relaxed">
                     {resolvedCutItems.length > 0 ? (
-                      <div className="max-h-[56px] overflow-y-auto space-y-1 pr-1 custom-scrollbar">
-                        {resolvedCutItems.map((cut, idx) => (
+                      <div className="max-h-[160px] overflow-y-auto space-y-1 pr-1 custom-scrollbar">
+                        {resolvedCutItems.map((cutLabel, idx) => (
                           <div
-                            key={`${cut.cutType}-${idx}`}
-                            title={cut.details}
-                            className="flex items-baseline gap-1.5 text-[11px]"
+                            key={cutLabel}
+                            className="flex items-baseline gap-1.5 text-xs"
                           >
-                            <span className="font-mono-nums shrink-0 text-[10px] font-bold text-[var(--ac)]">
+                            <span className="font-mono-nums shrink-0 text-[11px] font-bold text-[var(--ac)]">
                               {String(idx + 1).padStart(2, '۰')}
                             </span>
-                            <div className="min-w-0 truncate">
-                              <span className="font-semibold text-[var(--tx)]">
-                                {cut.cutType}
-                              </span>
-                              {cut.details && (
-                                <span className="text-[var(--mu)]">
-                                  {' '}· {cut.details}
-                                </span>
-                              )}
-                            </div>
+                            <span className="font-semibold text-[var(--tx)]">
+                              {cutLabel}
+                            </span>
                           </div>
                         ))}
                       </div>
@@ -4316,7 +5571,10 @@ export const CompetitorMonitorView: React.FC<CompetitorMonitorViewProps> = ({
                           <div className="grid grid-cols-1 gap-2 border-t border-dashed border-[var(--bd)] pt-3 sm:grid-cols-[185px_1fr] sm:items-center sm:gap-4">
                             <div className="text-[11px]">
                               <div className="font-bold text-[var(--ac)]">
-                                {selectedCompetitor.name} (فیله تازه ساده)
+                                {selectedCompetitor.name}{' '}
+                                {isCromarisSelected
+                                  ? '(فیله تازه سی بس اروپایی)'
+                                  : '(فیله تازه ساده)'}
                               </div>
                               <div className="font-mono-nums text-[10px] text-[var(--mu)]">
                                 {competitorPriceStats.count} از {selectedCompetitor.ps.length} محصول · میانه{' '}
@@ -4393,7 +5651,13 @@ export const CompetitorMonitorView: React.FC<CompetitorMonitorViewProps> = ({
                           </span>
                           <span className="inline-flex items-center gap-1.5">
                             <span className="inline-block h-2.5 w-2.5 rounded-full bg-[var(--ac)]" />
-                            <span>نقطه رقیب: میانه فیله تازه {selectedCompetitor.name} (${competitorPriceStats.med.toFixed(2)})</span>
+                            <span>
+                              نقطه رقیب: میانه{' '}
+                              {isCromarisSelected
+                                ? 'فیله تازه سی بس اروپایی'
+                                : 'فیله تازه'}{' '}
+                              {selectedCompetitor.name} (${competitorPriceStats.med.toFixed(2)})
+                            </span>
                           </span>
                         </div>
                       </div>
@@ -4453,17 +5717,9 @@ export const CompetitorMonitorView: React.FC<CompetitorMonitorViewProps> = ({
                   )}
                 </div>
 
-                {missingPriceWeightLabels.length > 0 && priceWeights.length > 0 && (
+                {selectedCompetitor.ps.length > 0 && (
                   <div className="border-b border-[var(--bd)] bg-[var(--sf2)] px-4 py-2 text-[11px] leading-relaxed text-[var(--mu)] md:px-5">
-                    این جدول فقط محصولاتی را نمایش می‌دهد که قیمت خرده‌فروشیِ استخراج‌شده دارند (بازه{' '}
-                    <span dir="ltr" className="font-mono-nums font-semibold text-[var(--tx)]">
-                      {Math.round(Math.min(...priceWeights))}–{Math.round(Math.max(...priceWeights))} g
-                    </span>
-                    ). سایر اوزان رسمی بدون قیمت فروشگاهی ثابت (
-                    <span dir="ltr" className="font-mono-nums text-[var(--tx)]">
-                      {missingPriceWeightLabels.join('، ')}
-                    </span>
-                    ) را در بخش <strong>«اسناد کاتالوگ تفکیکی (PDF)»</strong> در تب «محصولات برند» ببینید تا با بازه کلی کارت وزن تناقضی دیده نشود.
+                    این جدول فقط محصولاتی را نمایش می‌دهد که قیمت خرده‌فروشیِ استخراج‌شده دارند.
                   </div>
                 )}
 
@@ -4473,15 +5729,18 @@ export const CompetitorMonitorView: React.FC<CompetitorMonitorViewProps> = ({
                       <thead>
                         <tr className="bg-[var(--sf2)] text-[var(--mu)]">
                           <th className="sticky top-0 border-b border-[var(--bd)] bg-[var(--sf2)] px-4 py-2.5 text-right font-semibold">
-                            محصول
+                            نام محصول
                           </th>
                           <th className="sticky top-0 border-b border-[var(--bd)] bg-[var(--sf2)] px-3.5 py-2.5 text-right font-semibold">
+                            لینک فروش
+                          </th>
+                          <th className="sticky top-0 border-b border-[var(--bd)] bg-[var(--sf2)] px-3 py-2.5 text-right font-semibold">
                             نوع
                           </th>
-                          <th className="sticky top-0 border-b border-[var(--bd)] bg-[var(--sf2)] px-3.5 py-2.5 text-right font-semibold">
+                          <th className="sticky top-0 border-b border-[var(--bd)] bg-[var(--sf2)] px-3 py-2.5 text-right font-semibold">
                             وزن (g)
                           </th>
-                          <th className="sticky top-0 border-b border-[var(--bd)] bg-[var(--sf2)] px-3.5 py-2.5 text-right font-semibold">
+                          <th className="sticky top-0 border-b border-[var(--bd)] bg-[var(--sf2)] px-3 py-2.5 text-right font-semibold">
                             $/kg
                           </th>
                           <th className="sticky top-0 border-b border-[var(--bd)] bg-[var(--sf2)] px-3.5 py-2.5 text-right font-semibold">
@@ -4493,70 +5752,84 @@ export const CompetitorMonitorView: React.FC<CompetitorMonitorViewProps> = ({
                         </tr>
                       </thead>
                       <tbody className="divide-y divide-[var(--bd)]">
-                        {visibleProducts.map((r) => (
-                          <tr
-                            key={r.id}
-                            className="transition-colors duration-100 hover:bg-[var(--sf2)]/70"
-                          >
-                            <td
-                              dir="ltr"
-                              className="min-w-[220px] px-4 py-2.5 text-left"
+                        {visibleProducts.map((r) => {
+                          const details = getProductPersianDetails(r, selectedCompetitor.name);
+                          return (
+                            <tr
+                              key={r.id}
+                              className="transition-colors duration-100 hover:bg-[var(--sf2)]/70"
                             >
-                              <div className="flex flex-wrap items-center gap-1.5">
+                              <td className="min-w-[210px] px-4 py-2.5 text-right">
+                                <div className="flex flex-col gap-0.5">
+                                  <div className="flex flex-wrap items-center gap-1.5 font-medium text-[var(--tx)]">
+                                    <span>{details.nameFa}</span>
+                                    {r.isAddedInLatestCycle && (
+                                      <span
+                                        dir="rtl"
+                                        className="inline-flex shrink-0 items-center gap-1 rounded bg-[var(--ok)]/15 px-1.5 py-0.5 text-[9px] font-bold text-[var(--ok)]"
+                                      >
+                                        <Sparkles className="h-2.5 w-2.5" />
+                                        <span>جدید</span>
+                                        {r.addedDate && (
+                                          <span className="font-mono-nums text-[8px] opacity-90">
+                                            ({r.addedDate})
+                                          </span>
+                                        )}
+                                      </span>
+                                    )}
+                                  </div>
+                                  {details.cutFa && (
+                                    <span className="text-[11px] text-[var(--mu)]">
+                                      {details.cutFa}
+                                    </span>
+                                  )}
+                                </div>
+                              </td>
+                              <td
+                                dir="ltr"
+                                className="min-w-[200px] px-3.5 py-2.5 text-left"
+                              >
                                 {r.link ? (
                                   <a
                                     href={r.link}
                                     target="_blank"
                                     rel="noopener noreferrer"
                                     className="inline-flex items-center gap-1 text-[var(--ac)] hover:underline"
+                                    title="مشاهده لینک فروش خرده‌فروشی"
                                   >
-                                    <span>{r.product}</span>
+                                    <span className="line-clamp-2">{r.product}</span>
                                     <ExternalLink className="h-3 w-3 shrink-0 opacity-70" />
                                   </a>
                                 ) : (
-                                  <span className="text-[var(--tx)]">
+                                  <span className="text-[var(--tx)] line-clamp-2">
                                     {r.product}
                                   </span>
                                 )}
-                                {r.isAddedInLatestCycle && (
-                                  <span
-                                    dir="rtl"
-                                    className="inline-flex shrink-0 items-center gap-1 rounded bg-[var(--ok)]/15 px-1.5 py-0.5 text-[9px] font-bold text-[var(--ok)]"
-                                  >
-                                    <Sparkles className="h-2.5 w-2.5" />
-                                    <span>جدید</span>
-                                    {r.addedDate && (
-                                      <span className="font-mono-nums text-[8px] opacity-90">
-                                        ({r.addedDate})
-                                      </span>
-                                    )}
-                                  </span>
-                                )}
-                              </div>
-                            </td>
-                            <td className="whitespace-nowrap px-3.5 py-2.5 text-[var(--tx)]">
-                              {r.type}
-                            </td>
-                            <td
-                              dir="ltr"
-                              className="font-mono-nums whitespace-nowrap px-3.5 py-2.5 text-right text-[var(--mu)]"
-                            >
-                              {r.g ?? '—'}
-                            </td>
-                            <td
-                              dir="ltr"
-                              className="font-mono-nums whitespace-nowrap px-3.5 py-2.5 text-right font-semibold text-[var(--tx)]"
-                            >
-                              ${r.usd.toFixed(2)}
-                            </td>
-                            <td className="whitespace-nowrap px-3.5 py-2.5 text-[var(--tx)]">
-                              {r.store}
-                            </td>
-                            <td className="whitespace-nowrap px-4 py-2.5 text-[var(--tx)]">
-                              {r.country}
-                            </td>
-                          </tr>
-                        ))}
+                              </td>
+                              <td className="whitespace-nowrap px-3 py-2.5 text-[var(--tx)]">
+                                {r.type}
+                              </td>
+                              <td
+                                dir="ltr"
+                                className="font-mono-nums whitespace-nowrap px-3 py-2.5 text-right text-[var(--mu)]"
+                              >
+                                {r.g ?? '—'}
+                              </td>
+                              <td
+                                dir="ltr"
+                                className="font-mono-nums whitespace-nowrap px-3 py-2.5 text-right font-semibold text-[var(--tx)]"
+                              >
+                                ${r.usd.toFixed(2)}
+                              </td>
+                              <td className="whitespace-nowrap px-3.5 py-2.5 text-[var(--tx)]">
+                                {r.store}
+                              </td>
+                              <td className="whitespace-nowrap px-4 py-2.5 text-[var(--tx)]">
+                                {r.country}
+                              </td>
+                            </tr>
+                          );
+                        })}
                       </tbody>
                     </table>
                   </div>
@@ -4570,7 +5843,7 @@ export const CompetitorMonitorView: React.FC<CompetitorMonitorViewProps> = ({
               {/* Research Panel: Either Tabbed or Continuous Full Dossier Overview */}
               <section className="rounded-xl border border-[var(--bd)] bg-[var(--sf)] p-4 md:p-5">
                 <div className="mb-3 flex flex-wrap items-center justify-between gap-2 border-b border-[var(--bd)] pb-3">
-                  <h2 className="text-base font-extrabold tracking-tight text-[var(--tx)] md:text-lg">
+                  <h2 className="text-xl font-extrabold tracking-tight text-[var(--tx)] md:text-2xl">
                     داشبورد {selectedCompetitor.name}
                   </h2>
                   {viewMode === 'overview' && (

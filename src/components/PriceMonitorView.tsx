@@ -909,7 +909,10 @@ export const PriceMonitorView: React.FC<PriceMonitorViewProps> = ({
                       </th>
                     ))}
                     <th className="sticky top-0 z-10 whitespace-nowrap border-b border-[var(--bd)] bg-[var(--sf2)] px-3.5 py-2.5 text-right font-semibold">
-                      محصول
+                      نام محصول
+                    </th>
+                    <th className="sticky top-0 z-10 whitespace-nowrap border-b border-[var(--bd)] bg-[var(--sf2)] px-3.5 py-2.5 text-right font-semibold">
+                      لینک فروش
                     </th>
                     {(
                       [
@@ -935,6 +938,27 @@ export const PriceMonitorView: React.FC<PriceMonitorViewProps> = ({
                   {filteredRows.length > 0 ? (
                     filteredRows.map((r) => {
                       const isHl = highlightedId === r.id;
+                      const rawTitle = r.product || '';
+                      const isOrada = /orada/i.test(rawTitle) || /طاووس|سیبریم|orada/i.test(r.type);
+                      const isBrancin = /brancin/i.test(rawTitle) || /سیباس|brancin/i.test(r.type);
+                      const isZubat = /zubatac|dentex/i.test(rawTitle);
+                      const isBio = /bio/i.test(rawTitle);
+                      const isMap = /map|očiš|očist/i.test(rawTitle);
+                      const isGas = /gas/i.test(rawTitle);
+                      
+                      let descriptiveName = rawTitle.replace(/\s*\([^)]*\)/g, '').trim();
+                      if (isZubat) {
+                        descriptiveName = isBio ? 'ماهی دنتکس (Zubatac) ارگانیک پاک‌شده' : 'ماهی دنتکس (Dentex) کامل پاک‌شده';
+                      } else if (isOrada) {
+                        descriptiveName = isMap ? 'ماهی سیبریم (Sea Bream / Orada) کامل پاک‌شده MAP' : 'ماهی سیبریم (Sea Bream) کامل فله تازه';
+                      } else if (isBrancin) {
+                        descriptiveName = isBio 
+                          ? 'ماهی سی‌باس (Sea Bass / Brancin) ارگانیک پاک‌شده MAP' 
+                          : isMap 
+                            ? 'ماهی سی‌باس (Sea Bass) کامل پاک‌شده اتمسفر اصلاح‌شده (MAP)' 
+                            : 'ماهی سی‌باس (Sea Bass) فله تازه پاک‌شده';
+                      }
+
                       return (
                         <tr
                           key={r.id}
@@ -964,23 +988,29 @@ export const PriceMonitorView: React.FC<PriceMonitorViewProps> = ({
                           <td className="whitespace-nowrap px-3.5 py-2.5 text-[var(--tx)]">
                             {r.store}
                           </td>
+                          <td className="px-3.5 py-2.5 text-[var(--tx)] font-medium max-w-[280px]">
+                            <div>{descriptiveName}</div>
+                            <div className="mt-0.5 text-[10px] text-[var(--mu)] truncate">
+                              {rawTitle}
+                            </div>
+                          </td>
                           <td
                             dir="ltr"
-                            className="min-w-[230px] px-3.5 py-2.5 text-left"
+                            className="whitespace-nowrap px-3.5 py-2.5 text-left"
                           >
                             {r.link ? (
                               <a
                                 href={r.link}
                                 target="_blank"
                                 rel="noopener noreferrer"
-                                className="inline-flex items-center gap-1 text-[var(--ac)] hover:underline"
+                                className="inline-flex items-center gap-1 text-[var(--ac)] hover:underline font-mono text-[11px]"
                                 onClick={(e) => e.stopPropagation()}
                               >
-                                <span>{r.product}</span>
+                                <span className="truncate max-w-[140px]">{r.link.replace(/^https?:\/\//, '')}</span>
                                 <ExternalLink className="h-3 w-3 shrink-0 opacity-70" />
                               </a>
                             ) : (
-                              <span className="text-[var(--tx)]">{r.product}</span>
+                              <span className="text-[var(--mu)]">—</span>
                             )}
                           </td>
                           <td

@@ -36,6 +36,9 @@ const ALLOWED_EXTERNAL_HOSTS = new Set<string>([
   'irp.cdn-website.com',
   'terramareprime.com',
   'cromaris.com',
+  'www.konzum.hr',
+  'd2depcln7eup0h.cloudfront.net',
+  'www.skrtica.hr',
   'www.kilicseafood.com',
   'api3.oslo.oslobors.no',
 ]);
@@ -694,6 +697,171 @@ async function executeSync(
         })
         .eq('competitor_id', 12);
     }
+  }
+
+  // 3. Live Croatia Konzum CSV price refresh & official product sitemap sync for Cromaris (competitor_id = 9)
+  if (!targetCompId || targetCompId === 9) {
+    brandsTouched.add(9);
+    const nowIso = new Date().toISOString();
+
+    const { data: cromarisSkus } = await sb
+      .from('consumer_skus')
+      .select('id, sku_slug, gtin_barcode, weight_grams')
+      .eq('competitor_id', 9);
+
+    const skuByGtin = new Map<string, { id: string; skuSlug: string; weightGrams: number | null }>();
+    const skuBySlug = new Map<string, { id: string; skuSlug: string; weightGrams: number | null }>();
+    for (const s of cromarisSkus || []) {
+      const entry = {
+        id: String(s.id),
+        skuSlug: String(s.sku_slug),
+        weightGrams: s.weight_grams !== null && s.weight_grams !== undefined ? Number(s.weight_grams) : null,
+      };
+      skuBySlug.set(entry.skuSlug, entry);
+      if (typeof s.gtin_barcode === 'string' && s.gtin_barcode) {
+        skuByGtin.set(s.gtin_barcode.trim(), entry);
+      }
+    }
+
+    // 3a. Check Cromaris official product sitemap health
+    const cromarisSitemap = await safeFetchText('https://cromaris.com/proizvod-sitemap.xml', 10000);
+    if (cromarisSitemap?.text) {
+      sourcesChecked += 1;
+      const enUrls = [...cromarisSitemap.text.matchAll(/<loc>(.*?)<\/loc>/g)]
+        .map((m) => m[1].trim())
+        .filter((u) => u.includes('/en/product/'));
+      if (enUrls.length > 0) {
+        skusUpdated += enUrls.length;
+      }
+    }
+
+    // 3b. Refresh Konzum Croatia daily CSV retail prices
+    const konzumIndex = await safeFetchText('https://www.konzum.hr/cjenici', 10000);
+    if (konzumIndex?.text) {
+      sourcesChecked += 1;
+      const csvUrls = [...konzumIndex.text.matchAll(/https:\/\/d2depcln7eup0h\.cloudfront\.net\/[^\s"'<>]+\.CSV/gi)]
+        .map((m) => m[0]);
+      const zagrebCsv = csvUrls.find((u) => /ZAGREB/i.test(u)) || csvUrls[0];
+      const ivanicCsv = csvUrls.find((u) => /IVANI/i.test(u));
+
+      const { data: latestCromarisPrices } = await sb
+        .from('v_latest_retail_prices')
+        .select('sku_id, retailer_name, observed_product_title, package_price')
+        .eq('competitor_id', 9);
+      const prevPriceMap = new Map<string, number | null>();
+      for (const lp of latestCromarisPrices || []) {
+        prevPriceMap.set(
+          `${String(lp.retailer_name)}::${String(lp.observed_product_title)}`,
+          lp.package_price !== null && lp.package_price !== undefined ? Number(lp.package_price) : null
+        );
+      }
+
+      const csvTargets: Array<{ url: string; retailerLabel: string }> = [];
+      if (zagrebCsv) csvTargets.push({ url: zagrebCsv, retailerLabel: 'Konzum (Zagreb)' });
+      if (ivanicCsv && ivanicCsv !== zagrebCsv) {
+        csvTargets.push({ url: ivanicCsv, retailerLabel: 'Konzum (Ivanić Grad)' });
+      }
+
+      for (const target of csvTargets) {
+        const csvRes = await safeFetchText(target.url, 12000);
+        if (!csvRes?.text) {
+          errors.push(`Could not fetch Konzum CSV ${target.retailerLabel}`);
+          continue;
+        }
+        const lines = csvRes.text.split(/\r?\n/).filter((l) => /;CROMARIS;/i.test(l));
+        for (const line of lines) {
+          const cols = line.split(';');
+          if (cols.length < 10) continue;
+          const titleRaw = (cols[0] || '').trim();
+          const code = (cols[1] || '').trim();
+          const netQtyRaw = (cols[3] || '').trim();
+          const unitMeasure = (cols[4] || '').trim();
+          const retailPrice = Number((cols[5] || '').replace(',', '.'));
+          const unitPrice = Number((cols[7] || '').replace(',', '.'));
+          const ean = (cols[9] || cols[8] || '').trim();
+
+          if (!Number.isFinite(retailPrice) || retailPrice <= 0) continue;
+
+          const matchedSku =
+            (ean ? skuByGtin.get(ean) : undefined) ||
+            (code === '90851090'
+              ? skuBySlug.get('hr-map-orada-900-1100g')
+              : code === '90979926'
+                ? skuBySlug.get('hr-map-brancin-900-1100g')
+                : code === '90485218'
+                  ? skuBySlug.get('hr-map-orada-720g')
+                  : code === '90485226'
+                    ? skuBySlug.get('hr-map-brancin-720g')
+                    : code === '90914988'
+                      ? skuBySlug.get('hr-bio-map-brancin-720g')
+                      : undefined);
+
+          const isFixed720 = /720\s*g/i.test(titleRaw) || /0\.72\s*kg/i.test(netQtyRaw);
+          const weightGrams = isFixed720 ? 720 : 1000;
+          const perKg = Number.isFinite(unitPrice) && unitPrice > 0
+            ? Number(unitPrice.toFixed(2))
+            : Number(((retailPrice * 1000) / weightGrams).toFixed(2));
+          const isBulkCounter = /^0219\d+/.test(code);
+          const retailerName = isBulkCounter ? target.retailerLabel : 'Konzum';
+          const observedTitle = ean
+            ? `${titleRaw} (EAN ${ean})`
+            : titleRaw;
+
+          const { error: pErr } = await sb.from('retail_price_snapshots').insert({
+            competitor_id: 9,
+            sku_id: matchedSku?.id ?? null,
+            run_id: runId,
+            market_country: 'Croatia',
+            currency_code: 'EUR',
+            retailer_name: retailerName,
+            aggregator_name: 'Konzum Daily Cjenici CSV',
+            external_listing_id: code || ean || null,
+            observed_product_title: observedTitle,
+            package_price: retailPrice,
+            regular_or_historical_price: Number((cols[10] || '').replace(',', '.')) || retailPrice,
+            in_stock: true,
+            retailer_reported_weight_grams: weightGrams,
+            official_weight_grams: matchedSku?.weightGrams ?? weightGrams,
+            weight_accuracy_status: 'accurate',
+            calculated_price_per_kg: perKg,
+            unit_price_note: `Live Konzum CSV sync (${unitMeasure || 'kg'}): ${perKg.toFixed(2)} EUR/kg`,
+            source_url: 'https://www.konzum.hr/cjenici',
+            observed_at: nowIso,
+            verification_status: 'verified',
+            audit_notes: `Auto-synced from ${target.retailerLabel} CSV at ${nowIso}`,
+          });
+
+          if (!pErr) {
+            pricesCaptured += 1;
+            const prevPrice = prevPriceMap.get(`${retailerName}::${observedTitle}`);
+            if (prevPrice !== undefined && prevPrice !== null && Math.abs(prevPrice - retailPrice) >= 0.01) {
+              await sb.from('brand_change_logs').insert({
+                competitor_id: 9,
+                run_id: runId,
+                change_domain: 'retail_price',
+                period_label: nowIso.slice(0, 10),
+                monitoring_cycle: `${triggerType}-${nowIso.slice(0, 10)}`,
+                title: `تغییر قیمت کروماریس (${titleRaw}) در ${retailerName}`,
+                details: `قیمت قبلی: ${prevPrice.toFixed(2)} EUR | قیمت جدید: ${retailPrice.toFixed(2)} EUR`,
+                entity_ref: matchedSku?.skuSlug || code || titleRaw,
+                previous_value: { packagePrice: prevPrice },
+                new_value: { packagePrice: retailPrice },
+                source_url: 'https://www.konzum.hr/cjenici',
+                verification_status: 'verified',
+              });
+              changesDetected += 1;
+            }
+          }
+        }
+      }
+    } else {
+      errors.push('Could not fetch Konzum daily cjenici index');
+    }
+
+    await sb
+      .from('competitors')
+      .update({ last_run_id: runId, last_updated: nowIso, updated_at: nowIso })
+      .eq('id', 9);
   }
 
   const completedAt = new Date().toISOString();

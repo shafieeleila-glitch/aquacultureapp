@@ -36,6 +36,7 @@ export interface ConsumerSkuRecord {
   isAddedInLatestCycle?: boolean;
   addedDate?: string | null;
   monitoringCycle?: string | null;
+  gtinBarcode?: string | null;
 }
 
 export interface B2bProductSpecRecord {

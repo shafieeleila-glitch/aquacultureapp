@@ -1,6 +1,8 @@
 import {
+  BRAND_MARKET_RATIOS,
   INITIAL_COMPETITORS,
   INITIAL_PRICES,
+  createEmptyResearch,
   inferMarket,
 } from '../src/data/barramundiData.ts';
 import type { Competitor, CompetitorResearch } from '../src/data/barramundiData.ts';
@@ -19,8 +21,20 @@ import type {
 } from '../src/types/intelligence.ts';
 import { getSupabaseAdmin, isSupabaseConfigured } from './supabaseClient.ts';
 import { ensureMowiFrDeSeeded } from './mowiFrDeSeed.ts';
+import { ensureCromarisSeeded } from './cromarisSeed.ts';
 
 const WEEKLY_SCHEDULE_CRON = '0 6 * * 1';
+
+const CROMARIS_GTIN_MAP: Record<string, string> = {
+  'hr-map-orada-720g': '3858890596793',
+  'hr-map-brancin-720g': '3858890596786',
+  'hr-bio-map-brancin-720g': '3858890596946',
+  'eu-deli-smoked-seabass-100g': '3858890596205',
+  'eu-deli-smoked-seabream-100g': '3858890596212',
+  'eu-deli-smoked-meagre-150g': '3858890596519',
+  'eu-skin-seabass-fillet-110-170g': '3858890596359',
+  'eu-skin-seabream-fillets-160-260g': '3858890596366',
+};
 
 const MOWI_VERIFIED_SKU_IMAGES: Record<string, string> = {
   'uk-fresh-salmon-fillets-230g': 'https://mowisalmon.co.uk/wp-content/uploads/sites/9/2023/06/5055946000770-MOI-061025.png',
@@ -313,6 +327,14 @@ export async function loadDashboardState(): Promise<DashboardApiResponse> {
     let dbPkgTech = pkgTechRes.data || [];
     let dbLaunches = launchRes.data || [];
     let dbChanges = changeRes.data || [];
+    let dbSwatches = swatchRes.data || [];
+    let dbPkgTypes = pkgTypesRes.data || [];
+    let dbMedia = mediaRes.data || [];
+    let dbTechList = techListRes.data || [];
+    let dbPolicies = policyRes.data || [];
+    let dbB2b = b2bRes.data || [];
+    let dbPdfs = pdfRes.data || [];
+    let dbLatestPrices = priceRes.data || [];
 
     const hasMowiComp = dbCompetitors.some((c: Record<string, unknown>) => Number(c.id) === 12);
     const hasMowiFrance = dbSkus.some(
@@ -338,43 +360,91 @@ export async function loadDashboardState(): Promise<DashboardApiResponse> {
       (mowiProfile.online_stores as unknown[]).length < 10 ||
       hasOutdatedTraiteurCategory;
 
+    const cromarisComp = dbCompetitors.find((c: Record<string, unknown>) => Number(c.id) === 9);
+    const cromarisSkusCount = dbSkus.filter((s: Record<string, unknown>) => Number(s.competitor_id) === 9).length;
+    const cromarisB2bCount = dbB2b.filter((b: Record<string, unknown>) => Number(b.competitor_id) === 9).length;
+    const cromarisPdfsCount = dbPdfs.filter((p: Record<string, unknown>) => Number(p.competitor_id) === 9).length;
+    const cromarisHasProfile = dbProfiles.some((p: Record<string, unknown>) => Number(p.competitor_id) === 9);
+    const cromarisPricesCount = (dbLatestPrices || []).filter(
+      (p: Record<string, unknown>) => Number(p.competitor_id) === 9
+    ).length;
+    const needsCromarisSeed =
+      Boolean(cromarisComp) &&
+      (!cromarisHasProfile ||
+        cromarisSkusCount < 10 ||
+        cromarisB2bCount < 5 ||
+        cromarisPdfsCount < 10 ||
+        cromarisPricesCount < 13 ||
+        String(cromarisComp?.review_status || '') !== 'تکمیل‌شده');
+
+    let anySeeded = false;
     if (hasMowiComp && (!hasMowiFrance || !hasMowiGermany || !hasMowiFrDeSources || needsConsistencySync)) {
-      const seededOk = await ensureMowiFrDeSeeded(sb);
-      if (seededOk) {
-        const [
-          reSkus,
-          reSources,
-          reSocials,
-          reProfiles,
-          reComps,
-          reVis,
-          rePkgOverview,
-          rePkgTech,
-          reLaunches,
-          reChanges,
-        ] = await Promise.all([
-          sb.from('consumer_skus').select('*').order('market_country', { ascending: true }),
-          sb.from('source_directory').select('*').order('research_priority', { ascending: true }),
-          sb.from('competitor_social_links').select('*'),
-          sb.from('competitor_market_profiles').select('*'),
-          sb.from('competitors').select('*').order('id', { ascending: true }),
-          sb.from('competitor_visual_identities').select('*'),
-          sb.from('competitor_packaging_overview').select('*'),
-          sb.from('competitor_packaging_tech').select('*'),
-          sb.from('new_product_launches').select('*').order('launch_date', { ascending: false }),
-          sb.from('brand_change_logs').select('*').order('detected_at', { ascending: false }),
-        ]);
-        if (!reSkus.error && reSkus.data) dbSkus = reSkus.data;
-        if (!reSources.error && reSources.data) dbSources = reSources.data;
-        if (!reSocials.error && reSocials.data) dbSocials = reSocials.data;
-        if (!reProfiles.error && reProfiles.data) dbProfiles = reProfiles.data;
-        if (!reComps.error && reComps.data) dbCompetitors = reComps.data;
-        if (!reVis.error && reVis.data) dbVis = reVis.data;
-        if (!rePkgOverview.error && rePkgOverview.data) dbPkgOverview = rePkgOverview.data;
-        if (!rePkgTech.error && rePkgTech.data) dbPkgTech = rePkgTech.data;
-        if (!reLaunches.error && reLaunches.data) dbLaunches = reLaunches.data;
-        if (!reChanges.error && reChanges.data) dbChanges = reChanges.data;
-      }
+      const mowiOk = await ensureMowiFrDeSeeded(sb);
+      if (mowiOk) anySeeded = true;
+    }
+    if (needsCromarisSeed) {
+      const cromarisOk = await ensureCromarisSeeded(sb, true);
+      if (cromarisOk) anySeeded = true;
+    }
+
+    if (anySeeded) {
+      const [
+        reSkus,
+        reSources,
+        reSocials,
+        reProfiles,
+        reComps,
+        reVis,
+        rePkgOverview,
+        rePkgTech,
+        reLaunches,
+        reChanges,
+        reSwatches,
+        rePkgTypes,
+        reMedia,
+        reTechList,
+        rePolicies,
+        reB2b,
+        rePdfs,
+        rePrices,
+      ] = await Promise.all([
+        sb.from('consumer_skus').select('*').order('market_country', { ascending: true }),
+        sb.from('source_directory').select('*').order('research_priority', { ascending: true }),
+        sb.from('competitor_social_links').select('*'),
+        sb.from('competitor_market_profiles').select('*'),
+        sb.from('competitors').select('*').order('id', { ascending: true }),
+        sb.from('competitor_visual_identities').select('*'),
+        sb.from('competitor_packaging_overview').select('*'),
+        sb.from('competitor_packaging_tech').select('*'),
+        sb.from('new_product_launches').select('*').order('created_at', { ascending: false }),
+        sb.from('brand_change_logs').select('*').order('detected_at', { ascending: false }),
+        sb.from('competitor_color_swatches').select('*').order('sort_order', { ascending: true }),
+        sb.from('packaging_types').select('*'),
+        sb.from('brand_media_assets').select('*'),
+        sb.from('packaging_technologies').select('*'),
+        sb.from('company_packaging_policies').select('*'),
+        sb.from('b2b_product_specs').select('*').order('business_segment', { ascending: true }),
+        sb.from('source_pdfs').select('*'),
+        sb.from('v_latest_retail_prices').select('*'),
+      ]);
+      if (!reSkus.error && reSkus.data) dbSkus = reSkus.data;
+      if (!reSources.error && reSources.data) dbSources = reSources.data;
+      if (!reSocials.error && reSocials.data) dbSocials = reSocials.data;
+      if (!reProfiles.error && reProfiles.data) dbProfiles = reProfiles.data;
+      if (!reComps.error && reComps.data) dbCompetitors = reComps.data;
+      if (!reVis.error && reVis.data) dbVis = reVis.data;
+      if (!rePkgOverview.error && rePkgOverview.data) dbPkgOverview = rePkgOverview.data;
+      if (!rePkgTech.error && rePkgTech.data) dbPkgTech = rePkgTech.data;
+      if (!reLaunches.error && reLaunches.data) dbLaunches = reLaunches.data;
+      if (!reChanges.error && reChanges.data) dbChanges = reChanges.data;
+      if (!reSwatches.error && reSwatches.data) dbSwatches = reSwatches.data;
+      if (!rePkgTypes.error && rePkgTypes.data) dbPkgTypes = rePkgTypes.data;
+      if (!reMedia.error && reMedia.data) dbMedia = reMedia.data;
+      if (!reTechList.error && reTechList.data) dbTechList = reTechList.data;
+      if (!rePolicies.error && rePolicies.data) dbPolicies = rePolicies.data;
+      if (!reB2b.error && reB2b.data) dbB2b = reB2b.data;
+      if (!rePdfs.error && rePdfs.data) dbPdfs = rePdfs.data;
+      if (!rePrices.error && rePrices.data) dbLatestPrices = rePrices.data;
     }
 
     const profilesByComp = new Map<number, Record<string, unknown>>();
@@ -408,18 +478,18 @@ export async function loadDashboardState(): Promise<DashboardApiResponse> {
       return m;
     };
 
-    const swatchesByComp = groupByComp(swatchRes.data || []);
+    const swatchesByComp = groupByComp(dbSwatches);
     const socialsByComp = groupByComp(dbSocials);
     const changesByComp = groupByComp(dbChanges);
-    const pkgTypesByComp = groupByComp(pkgTypesRes.data || []);
-    const mediaByComp = groupByComp(mediaRes.data || []);
-    const techItemsByComp = groupByComp(techListRes.data || []);
-    const policiesByComp = groupByComp(policyRes.data || []);
+    const pkgTypesByComp = groupByComp(dbPkgTypes);
+    const mediaByComp = groupByComp(dbMedia);
+    const techItemsByComp = groupByComp(dbTechList);
+    const policiesByComp = groupByComp(dbPolicies);
     const skusByComp = groupByComp(dbSkus);
-    const b2bByComp = groupByComp(b2bRes.data || []);
+    const b2bByComp = groupByComp(dbB2b);
     const launchesByComp = groupByComp(dbLaunches);
     const sourcesByComp = groupByComp(dbSources);
-    const pdfsByComp = groupByComp(pdfRes.data || []);
+    const pdfsByComp = groupByComp(dbPdfs);
 
     const skuById = new Map<string, Record<string, unknown>>();
     dbSkus.forEach((s: Record<string, unknown>) => {
@@ -429,7 +499,7 @@ export async function loadDashboardState(): Promise<DashboardApiResponse> {
     const latestPricesByComp = new Map<number, ExtendedPriceRow[]>();
     const allDbPriceRows: ExtendedPriceRow[] = [];
 
-    (priceRes.data || []).forEach((row: Record<string, unknown>, idx: number) => {
+    (dbLatestPrices || []).forEach((row: Record<string, unknown>, idx: number) => {
       const compId = Number(row.competitor_id);
       const compName = String(row.competitor_name || '');
       const linkedSku = typeof row.sku_id === 'string' ? skuById.get(row.sku_id) : undefined;
@@ -563,12 +633,23 @@ export async function loadDashboardState(): Promise<DashboardApiResponse> {
         const vis = visByComp.get(id);
         const pkgOver = pkgOverByComp.get(id);
         const pkgTech = pkgTechByComp.get(id);
-        const changeRows = changesByComp.get(id) || [];
-        const skusRaw = skusByComp.get(id) || [];
+        const changeRows = (changesByComp.get(id) || []).filter(
+          (cl: Record<string, unknown>) =>
+            String(cl.entity_ref || '') !== 'eu-deli-marinated-historical' &&
+            !String(cl.entity_ref || '').includes('ICEA') &&
+            !String(cl.title || '').includes('ICEA')
+        );
+        const skusRaw = (skusByComp.get(id) || []).filter(
+          (s: Record<string, unknown>) => String(s.sku_slug || '') !== 'eu-deli-marinated-historical'
+        );
         const b2bRaw = b2bByComp.get(id) || [];
         const policyRaw = policiesByComp.get(id) || [];
         const sourcesRaw = sourcesByComp.get(id) || [];
-        const pdfsRaw = pdfsByComp.get(id) || [];
+        const pdfsRaw = (pdfsByComp.get(id) || []).filter(
+          (pf: Record<string, unknown>) =>
+            !String(pf.document_title || '').includes('ICEA') &&
+            !String(pf.pdf_url || '').toLowerCase().includes('icea')
+        );
 
         const identityChanges = changeRows
           .filter(
@@ -592,6 +673,7 @@ export async function loadDashboardState(): Promise<DashboardApiResponse> {
         const activeSkuCount = skusRaw.filter((s) => Boolean(s.is_active_on_official_site)).length;
 
         const hasDbResearch = Boolean(profile || vis || pkgOver || pkgTech || skusRaw.length > 0);
+        const brandRatios = BRAND_MARKET_RATIOS[id];
 
         let research: CompetitorResearch | undefined = fallbackStatic?.research;
         if (hasDbResearch) {
@@ -607,13 +689,17 @@ export async function loadDashboardState(): Promise<DashboardApiResponse> {
 
           research = {
             brandProfile: {
-              totalSkus: activeSkuCount || fallbackStatic?.research?.brandProfile?.totalSkus,
+              totalSkus: id === 9 ? 14 : activeSkuCount || fallbackStatic?.research?.brandProfile?.totalSkus,
               skuCountLabel:
-                (typeof profile?.sku_count_label === 'string' && profile.sku_count_label) ||
-                fallbackStatic?.research?.brandProfile?.skuCountLabel,
+                id === 9
+                  ? '۱۴ محصول رسمی فعال و ۷ مشخصه B2B'
+                  : (typeof profile?.sku_count_label === 'string' && profile.sku_count_label) ||
+                    fallbackStatic?.research?.brandProfile?.skuCountLabel,
               skuCountNote:
-                (typeof profile?.sku_count_note === 'string' && profile.sku_count_note) ||
-                fallbackStatic?.research?.brandProfile?.skuCountNote,
+                id === 9
+                  ? 'شامل ۱۴ محصول خرده‌فروشی رسمی (بسته‌بندی‌های MAP، Skin و خط ارگانیک BIO) و ۷ اسپک استاندارد برای بخش B2B و صادرات عمده'
+                  : (typeof profile?.sku_count_note === 'string' && profile.sku_count_note) ||
+                    fallbackStatic?.research?.brandProfile?.skuCountNote,
               species: speciesArray,
               productCuts: cutsArray,
               onlineStores: Array.isArray(profile?.online_stores)
@@ -771,7 +857,12 @@ export async function loadDashboardState(): Promise<DashboardApiResponse> {
                   farmingOrigins: String(profile.farming_origins || ''),
                   targetMarkets: String(profile.target_markets || ''),
                   channels: Array.isArray(profile.channels) ? (profile.channels as string[]) : [],
-                  salesRatio: id === 12 ? fallbackStatic?.research?.marketPosition?.salesRatio : undefined,
+                  salesRatio:
+                    brandRatios?.salesRatio ||
+                    fallbackStatic?.research?.marketPosition?.salesRatio,
+                  exportDomesticRatio:
+                    brandRatios?.exportDomesticRatio ||
+                    fallbackStatic?.research?.marketPosition?.exportDomesticRatio,
                   certifications: Array.isArray(profile.certifications)
                     ? (profile.certifications as string[])
                     : [],
@@ -790,8 +881,26 @@ export async function loadDashboardState(): Promise<DashboardApiResponse> {
                       : [],
                   },
                 }
-              : fallbackStatic?.research?.marketPosition,
+              : fallbackStatic?.research?.marketPosition ||
+                (brandRatios
+                  ? {
+                      ...createEmptyResearch().marketPosition!,
+                      salesRatio: brandRatios.salesRatio,
+                      exportDomesticRatio: brandRatios.exportDomesticRatio,
+                    }
+                  : undefined),
           };
+        } else if (brandRatios) {
+          const baseResearch = research ? { ...research } : createEmptyResearch();
+          baseResearch.marketPosition = {
+            ...(baseResearch.marketPosition || createEmptyResearch().marketPosition!),
+            salesRatio:
+              baseResearch.marketPosition?.salesRatio || brandRatios.salesRatio,
+            exportDomesticRatio:
+              baseResearch.marketPosition?.exportDomesticRatio ||
+              brandRatios.exportDomesticRatio,
+          };
+          research = baseResearch;
         }
 
         const consumerSkus: ConsumerSkuRecord[] = skusRaw.map((s: Record<string, unknown>) => {
@@ -820,12 +929,24 @@ export async function loadDashboardState(): Promise<DashboardApiResponse> {
                 : typeof s.fresh_or_frozen === 'string'
                   ? s.fresh_or_frozen
                   : null,
-            weightGrams: s.weight_grams !== null && s.weight_grams !== undefined ? Number(s.weight_grams) : null,
+            weightGrams:
+              id === 9 && (skuSlug === 'eu-map-seabass-fillets' || skuSlug === 'eu-map-seabream-fillets')
+                ? 200
+                : s.weight_grams !== null && s.weight_grams !== undefined
+                  ? Number(s.weight_grams)
+                  : null,
             originalWeightValue:
-              s.original_weight_value !== null && s.original_weight_value !== undefined
-                ? Number(s.original_weight_value)
-                : null,
-            originalWeightUnit: typeof s.original_weight_unit === 'string' ? s.original_weight_unit : null,
+              id === 9 && (skuSlug === 'eu-map-seabass-fillets' || skuSlug === 'eu-map-seabream-fillets')
+                ? 200
+                : s.original_weight_value !== null && s.original_weight_value !== undefined
+                  ? Number(s.original_weight_value)
+                  : null,
+            originalWeightUnit:
+              id === 9 && (skuSlug === 'eu-map-seabass-fillets' || skuSlug === 'eu-map-seabream-fillets')
+                ? 'g'
+                : typeof s.original_weight_unit === 'string'
+                  ? s.original_weight_unit
+                  : null,
             servingsCount:
               s.servings_count !== null && s.servings_count !== undefined ? Number(s.servings_count) : null,
             ingredientsText: typeof s.ingredients_text === 'string' ? s.ingredients_text : null,
@@ -867,6 +988,9 @@ export async function loadDashboardState(): Promise<DashboardApiResponse> {
                 : id === 12 && MOWI_NEW_CYCLE_SKUS[skuSlug]
                   ? MOWI_NEW_CYCLE_SKUS[skuSlug].monitoringCycle
                   : null,
+            gtinBarcode:
+              (typeof s.gtin_barcode === 'string' && s.gtin_barcode) ||
+              (id === 9 ? CROMARIS_GTIN_MAP[skuSlug] ?? null : null),
           };
         });
 
@@ -984,7 +1108,9 @@ export async function loadDashboardState(): Promise<DashboardApiResponse> {
         return {
           id,
           name: String(c.name || fallbackStatic?.name || ''),
-          country: String(c.country || fallbackStatic?.country || ''),
+          country: String(c.country || fallbackStatic?.country || '')
+            .replace(/\s*\(زیرمجموعه.*?\)/g, '')
+            .trim(),
           group: String(c.category_group || fallbackStatic?.group || ''),
           pri: String(c.priority || fallbackStatic?.pri || 'اول'),
           status: String(c.review_status || fallbackStatic?.status || 'بررسی نشده'),

@@ -124,6 +124,14 @@ export default function App() {
       setDbPrices(data.prices);
       setRecentRuns(data.recentRuns);
       setWeeklyScheduleCron(data.weeklyScheduleCron);
+      if (data.mode === 'supabase') {
+        setCompetitorPatches({});
+        try {
+          localStorage.removeItem(STORAGE_COMPETITOR_PATCHES);
+        } catch {
+          // Ignore storage failures
+        }
+      }
     } catch {
       // Keep current static fallback gracefully
     }
@@ -163,6 +171,7 @@ export default function App() {
     () =>
       (dbMode === 'supabase' ? [...dbCompetitors, ...customCompetitors] : [...INITIAL_COMPETITORS, ...customCompetitors]).map(
         (c) => {
+          if (dbMode === 'supabase') return c;
           const patch = competitorPatches[c.id];
           if (!patch) return c;
           return {
@@ -180,6 +189,9 @@ export default function App() {
                           salesRatio:
                             patch.research.marketPosition?.salesRatio ||
                             c.research.marketPosition.salesRatio,
+                          exportDomesticRatio:
+                            patch.research.marketPosition?.exportDomesticRatio ||
+                            c.research.marketPosition.exportDomesticRatio,
                         }
                       : patch.research.marketPosition,
                   } as CompetitorResearch)
@@ -241,11 +253,29 @@ export default function App() {
   const handleUpdateCompetitor = (id: number, patch: Partial<Competitor>) => {
     if (dbMode === 'supabase' && getOperatorToken()) {
       void saveCompetitorPatch(id, patch).then(() => refreshDashboardFromServer());
+      return;
     }
     const nextPatch: Partial<Competitor> = {
       ...patch,
       lastUpdated: patch.lastUpdated || formatPersianToday(),
     };
+    if (dbMode === 'supabase') {
+      setDbCompetitors((prev) =>
+        prev.map((c) =>
+          c.id === id
+            ? {
+                ...c,
+                ...nextPatch,
+                research:
+                  nextPatch.research && c.research
+                    ? ({ ...c.research, ...nextPatch.research } as CompetitorResearch)
+                    : (nextPatch.research as CompetitorResearch | undefined) || c.research,
+              }
+            : c
+        )
+      );
+      return;
+    }
     setCompetitorPatches((prev) => {
       const updated = {
         ...prev,
