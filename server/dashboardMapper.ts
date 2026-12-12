@@ -36,6 +36,42 @@ const CROMARIS_GTIN_MAP: Record<string, string> = {
   'eu-skin-seabream-fillets-160-260g': '3858890596366',
 };
 
+const LOCAL_CROMARIS_FILES = new Set([
+  'logo.jpg',
+  'Cromaris_brancin_web_novi_1920x1080.jpg',
+  'Cromaris_orada_web_novi_1920x1080.jpg',
+  'Cromaris_hama_web_novi_1920x1080.jpg',
+  'zubatac_horizontalna.jpg',
+  'brancin_BIO_2024.jpg',
+  'orada_BIO_2024.jpg',
+  'BIO-hama-brancin-i-orada-horizontalna.jpg',
+  'Cromaris_brancin_fileti_MAP_mckp_2024.jpg',
+  'Cromaris_orada_fileti_MAP_mckp_2024.jpg',
+  'zubatac_MAP_2024.jpg',
+  '1-map-grupna-e1597930471922.jpg',
+  'BIO_skin_brancin_hrvatski-final-3.jpg',
+  'BIO_skin_orada_hrvatski-final-2.jpg',
+  'BIO_skin_hama_filet_hrvatski-final-2.jpg',
+  'grupna_hrvatski.jpg',
+  'Cromaris_BRANCIN_dimljeno_novo_montaza_web_5000x3000px_v2.jpg',
+  '2.-Dimljena-hama.jpg',
+  'Cromaris_skupna_dimljena_riba_web_novi_1110x381px-1.jpg',
+  'Cromaris_GS_horiz_230220261.jpg',
+  'Cromaris_markica_nova_web_1920x1080px_18092026_EN.jpg',
+  'brancin_fileti_2024.jpg',
+  'orada_fileti_2024-1.jpg',
+  'Cromaris_hama_odrezak_1205.jpg',
+]);
+
+function localizeCromarisAssetUrl(rawUrl: string): string {
+  const trimmed = rawUrl.trim();
+  if (!trimmed.startsWith('https://cromaris.com/wp-content/uploads/')) {
+    return trimmed;
+  }
+  const fileName = trimmed.split('/').pop() || '';
+  return LOCAL_CROMARIS_FILES.has(fileName) ? `/assets/cromaris/${fileName}` : trimmed;
+}
+
 const MOWI_VERIFIED_SKU_IMAGES: Record<string, string> = {
   'uk-fresh-salmon-fillets-230g': 'https://mowisalmon.co.uk/wp-content/uploads/sites/9/2023/06/5055946000770-MOI-061025.png',
   'uk-bistro-lemon-herb-butter-240g': 'https://mowisalmon.co.uk/wp-content/uploads/sites/9/2024/01/5055946001432_T1-e1721125297435.png',
@@ -779,7 +815,10 @@ export async function loadDashboardState(): Promise<DashboardApiResponse> {
                       name: String(pt.name || ''),
                       weightRange: typeof pt.weight_range === 'string' ? pt.weight_range : undefined,
                       description: String(pt.description || ''),
-                      imageUrl: typeof pt.image_url === 'string' ? pt.image_url : undefined,
+                      imageUrl:
+                        typeof pt.image_url === 'string'
+                          ? localizeCromarisAssetUrl(pt.image_url)
+                          : undefined,
                     }))
                   : fallbackStatic?.research?.packaging.packagingTypes,
               gallery:
@@ -788,7 +827,7 @@ export async function loadDashboardState(): Promise<DashboardApiResponse> {
                       id: String(m.id || ''),
                       title: String(m.title || ''),
                       caption: typeof m.caption === 'string' ? m.caption : undefined,
-                      imageUrl: String(m.image_url || ''),
+                      imageUrl: localizeCromarisAssetUrl(String(m.image_url || '')),
                     }))
                   : fallbackStatic?.research?.packaging.gallery,
             },
@@ -847,7 +886,10 @@ export async function loadDashboardState(): Promise<DashboardApiResponse> {
                     isAddedInLatestCycle: Boolean(np.is_added_in_latest_cycle),
                     market: typeof np.market === 'string' ? np.market : undefined,
                     notes: String(np.notes || ''),
-                    imageUrl: typeof np.image_url === 'string' ? np.image_url : undefined,
+                    imageUrl:
+                      typeof np.image_url === 'string'
+                        ? localizeCromarisAssetUrl(np.image_url)
+                        : undefined,
                   }))
                 : fallbackStatic?.research?.newProducts || [],
             marketPosition: profile
@@ -964,7 +1006,7 @@ export async function loadDashboardState(): Promise<DashboardApiResponse> {
               typeof s.official_product_url === 'string' ? s.official_product_url : null,
             imageUrl:
               typeof s.image_url === 'string' && s.image_url
-                ? s.image_url
+                ? localizeCromarisAssetUrl(s.image_url)
                 : id === 12
                   ? MOWI_VERIFIED_SKU_IMAGES[skuSlug] ?? null
                   : null,
